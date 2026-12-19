@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 用户态 CPU 温控墙 daemon v0.5.0-pre2
+# 用户态 CPU 温控墙 daemon v0.5.0-pre3
 #
 # 设计要点：
 # - 不再写死 cpu0/cpu6。按内核实际 cpufreq policy 发现 1..4 个集群，
@@ -490,17 +490,24 @@ cleanup_pid() {
 }
 
 set_device_info() {
-    local soc="" model=""
+    local soc="" model="" vendor="" brand=""
     if command -v getprop >/dev/null 2>&1; then
         soc=$(getprop ro.soc.model 2>/dev/null)
         model=$(getprop ro.product.vendor.model 2>/dev/null)
         [ -z "$model" ] && model=$(getprop ro.product.model 2>/dev/null)
+        vendor=$(getprop ro.product.vendor.manufacturer 2>/dev/null)
+        [ -z "$vendor" ] && vendor=$(getprop ro.product.manufacturer 2>/dev/null)
+        brand=$(getprop ro.product.brand 2>/dev/null)
     fi
     case "$soc" in *[!A-Za-z0-9_.-]*) soc=unknown ;; esac
     case "$model" in *[!A-Za-z0-9_.-]*) model=unknown ;; esac
+    case "$vendor" in *[!A-Za-z0-9_.-]*) vendor=unknown ;; esac
+    case "$brand" in *[!A-Za-z0-9_.-]*) brand=unknown ;; esac
     [ -z "$soc" ] && soc=unknown
     [ -z "$model" ] && model=unknown
-    printf 'SOC=%s\nMODEL=%s\n' "$soc" "$model" > "$DIR/device.info.tmp" 2>/dev/null && \
+    [ -z "$vendor" ] && vendor=unknown
+    [ -z "$brand" ] && brand=unknown
+    printf 'SOC=%s\nMODEL=%s\nVENDOR=%s\nBRAND=%s\n' "$soc" "$model" "$vendor" "$brand" > "$DIR/device.info.tmp" 2>/dev/null && \
         mv -f "$DIR/device.info.tmp" "$DIR/device.info" 2>/dev/null
 }
 
@@ -559,7 +566,7 @@ tw_load_ceilings "$CEIL_FILE"
 tw_scan_cpu_zones
 write_zone_cache
 
-log_now "daemon started (v0.5.0-pre2) pid=$$ sys=$SYS clusters=$CL_COUNT sensors=$(printf '%s' "$CPU_ZONES" | wc -w) kind=$CPU_ZONE_KIND interval_ms=$INTERVAL_MS strength=$STRENGTH time_ms=$TIME_MS"
+log_now "daemon started (v0.5.0-pre3) pid=$$ sys=$SYS clusters=$CL_COUNT sensors=$(printf '%s' "$CPU_ZONES" | wc -w) kind=$CPU_ZONE_KIND interval_ms=$INTERVAL_MS strength=$STRENGTH time_ms=$TIME_MS"
 
 uptime_ms
 T0_MS=$OUT_MS

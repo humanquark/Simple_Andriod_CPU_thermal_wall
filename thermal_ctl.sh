@@ -1,11 +1,11 @@
 #!/system/bin/sh
-# 用户态 CPU 温控墙 ctl v0.5.0-pre2 — WebUI 调用的查询/设置脚本
+# 用户态 CPU 温控墙 ctl v0.5.0-pre3 — WebUI 调用的查询/设置脚本
 # 用法:
 #   status | set <wall> | set-algo <pid|legacy> | set-boost <on|off>
 #   set-interval <ms> | set-pid <target|kp|ki|kd|floor|strength|time> <value>
 #   set-strength <0..100>（兼容别名） | reset-pid
 #   set-wall <on|off> | set-unlock <on|off>（兼容别名，控制 boost）
-#   test-start | test-status | test-stop | components | log
+#   test-start | test-status | test-stop | components | log | diagnostics
 
 PATH=/system/bin:/system/xbin:/vendor/bin:/odm/bin:$PATH
 export PATH
@@ -41,6 +41,13 @@ ZONE_KIND_FILE="$DIR/zones.kind"
 WAKE_FILE="$DIR/wake"
 TEST_BOOST_FILE="$DIR/test_boost"
 TEST_WALL_FILE="$DIR/test_wall"
+PREFLIGHT_SCRIPT="$DIR/thermal_preflight.sh"
+PREFLIGHT_FILE="$DIR/preflight.json"
+PREFLIGHT_STATE_FILE="$DIR/preflight.json"
+PREFLIGHT_PATH="$DIR/preflight.json"
+MANUAL_FILE="$DIR/wall_manual"
+RECENT_FILE="$DIR/daemon_recent.log"
+LOOP_FILE="$DIR/startup_loop"
 
 . "$DIR/thermal_lib.sh"
 
@@ -76,6 +83,28 @@ TEST_WALL=0
 VER="unknown"
 DEV_SOC="unknown"
 DEV_MODEL="unknown"
+DEV_VENDOR="unknown"
+DEV_BRAND="unknown"
+PROP_MANUFACTURER="unknown"
+PROP_BRAND="unknown"
+PROP_MODEL="unknown"
+PROP_SOC="unknown"
+PROP_INCREMENTAL="unknown"
+KERNEL_VER="unknown"
+KERNEL_CMD="unknown"
+PREFLIGHT_SAFE=0
+PREFLIGHT_REASON="missing"
+PREFLIGHT_CURRENT_REASON="missing"
+PREFLIGHT_INPUT="missing"
+LAST_PREFLIGHT=""
+WATCHDOG_LOOP=0
+PROC_EXTERNAL=0
+PROC_NAMES=""
+COMP_PROC_NAMES=""
+COMP_PROC_STATE=""
+CUR_OVER_REQUEST=0
+MAX_OVER_REQUEST=0
+AFTER_LOOP_REQ=""
 
 is_uint() {
     case "$1" in
@@ -215,15 +244,113 @@ device_info() {
     local k v
     DEV_SOC="unknown"
     DEV_MODEL="unknown"
+    DEV_VENDOR="unknown"
+    DEV_BRAND="unknown"
     if [ -f "$DEVICE_INFO" ]; then
         while IFS='=' read -r k v; do
             case "$k" in
                 SOC) sanitize "$v"; DEV_SOC=$OUT_STR ;;
                 MODEL) sanitize "$v"; DEV_MODEL=$OUT_STR ;;
+                VENDOR) sanitize "$v"; DEV_VENDOR=$OUT_STR ;;
+                BRAND) sanitize "$v"; DEV_BRAND=$OUT_STR ;;
             esac
         done < "$DEVICE_INFO"
     fi
 }
+
+read_runtime_attrs() {
+    local k v
+    PROP_MANUFACTURER="unknown"
+    PROP_BRAND="unknown"
+    PROP_MODEL="unknown"
+    PROP_SOC="unknown"
+    PROP_INCREMENTAL="unknown"
+    if command -v getprop >/dev/null 2>&1; then
+        sanitize "$(getprop ro.product.manufacturer 2>/dev/null)"; PROP_MANUFACTURER=$OUT_STR
+        sanitize "$(getprop ro.product.brand 2>/dev/null)"; PROP_BRAND=$OUT_STR
+        sanitize "$(getprop ro.product.model 2>/dev/null)"; PROP_MODEL=$OUT_STR
+        sanitize "$(getprop ro.soc.model 2>/dev/null)"; PROP_SOC=$OUT_STR
+        sanitize "$(getprop ro.build.version.incremental 2>/dev/null)"; PROP_INCREMENTAL=$OUT_STR
+    fi
+    KERNEL_VER="unknown"
+    if [ -r /proc/version ]; then
+        IFS= read -r KERNEL_VER < /proc/version 2>/dev/null || KERNEL_VER="unknown"
+        KERNEL_VER=$(printf '%s' "$KERNEL_VER" | sed 's/[^A-Za-z0-9_.:@\/ ()+~#-]/ /g; s/  */ /g' | cut -c1-180)
+        [ -n "$KERNEL_VER" ] || KERNEL_VER="unknown"
+    fi
+    KERNEL_CMD="unknown"
+    if [ -r /proc/cmdline ]; then
+        IFS= read -r KERNEL_CMD < /proc/cmdline 2>/dev/null || KERNEL_CMD="unknown"
+        KERNEL_CMD=$(printf '%s' "$KERNEL_CMD" | sed 's/[^A-Za-z0-9_=,.:\/+~ -]/ /g; s/  */ /g' | cut -c1-220)
+        [ -n "$KERNEL_CMD" ] || KERNEL_CMD="unknown"
+    fi
+}
+
+run_preflight_now() {
+    local out="" safe=0 reason="missing"
+    if [ -f "$PREFLIGHT_SCRIPT" ]; then
+        out=$(sh "$PREFLIGHT_SCRIPT" 2>/dev/null)
+    fi
+    case "$out" in
+        *'"safe":1'*) safe=1 ;;
+        *) safe=0 ;;
+    esac
+    case "$out" in
+        *'"reason":"'*) reason=${out#*\"reason\":\"}; reason=${reason%%\"*} ;;
+    esac
+    [ -n "$reason" ] || reason="unknown"
+    PREFLIGHT_SAFE=$safe
+    PREFLIGHT_CURRENT_REASON=$reason
+    if [ -n "$out" ] && printf '%s\n' "$out" > "$PREFLIGHT_FILE.tmp" 2>/dev/null; then
+        mv -f "$PREFLIGHT_FILE.tmp" "$PREFLIGHT_FILE" 2>/dev/null
+    fi
+}
+
+read_preflight() {
+    local _p=""
+    PREFLIGHT_SAFE=0
+    PREFLIGHT_REASON="unknown"
+    LAST_PREFLIGHT=$(date +%s 2>/dev/null)
+    case "$LAST_PREFLIGHT" in ''|*[!0-9]*) LAST_PREFLIGHT=0 ;; esac
+    if [ -s "$PREFLIGHT_STATE_FILE" ]; then
+        IFS= read -r _p < "$PREFLIGHT_STATE_FILE" 2>/dev/null
+        case "$_p" in *'"safe":1'*) PREFLIGHT_SAFE=1 ;; *) PREFLIGHT_SAFE=0 ;; esac
+        case "$_p" in *'"reason":"'*) PREFLIGHT_REASON=${_p#*\"reason\":\"}; PREFLIGHT_REASON=${PREFLIGHT_REASON%%\"*} ;; esac
+        LAST_PREFLIGHT=$(stat -c '%Y' "$PREFLIGHT_STATE_FILE" 2>/dev/null)
+        case "$LAST_PREFLIGHT" in ''|*[!0-9]*) LAST_PREFLIGHT=0 ;; esac
+        [ -n "$PREFLIGHT_REASON" ] || PREFLIGHT_REASON="unknown"
+    fi
+}
+
+refresh_watchdog_state() {
+    WATCHDOG_LOOP=0
+    [ -e "$LOOP_FILE" ] && WATCHDOG_LOOP=1
+}
+
+scan_external_thermal() {
+    PROC_EXTERNAL=0
+    PROC_NAMES=""
+    COMP_PROC_NAMES=""
+    COMP_PROC_STATE=""
+    if command -v ps >/dev/null 2>&1; then
+        ps -A -o PID,ARGS 2>/dev/null | grep -E 'thermal-engine|thermal-service|mi_thermald|thermal_hal|mi_thermal' > "$DIR/.proc_thermal.tmp" 2>/dev/null
+        if [ -s "$DIR/.proc_thermal.tmp" ]; then
+            PROC_EXTERNAL=1
+            COMP_PROC_STATE=$(awk '{print $1}' "$DIR/.proc_thermal.tmp" 2>/dev/null | tr '\n' ',' | sed 's/,$//')
+        fi
+        ps -A -o PID,ARGS 2>/dev/null | grep -E 'thermal-engine|thermal-service|mi_thermald|thermal_hal|mi_thermal|perfservice|msm_performance|joyose' > "$DIR/.proc_all.tmp" 2>/dev/null
+        if [ -s "$DIR/.proc_all.tmp" ]; then
+            PROC_NAMES=$(awk '{n=$2; sub(".*/", "", n); print n}' "$DIR/.proc_all.tmp" 2>/dev/null | sort -u | tr '\n' ' ')
+            COMP_PROC_NAMES=$(awk '{print $1}' "$DIR/.proc_all.tmp" 2>/dev/null | tr '\n' ',' | sed 's/,$//')
+        fi
+        rm -f "$DIR/.proc_thermal.tmp" "$DIR/.proc_all.tmp" 2>/dev/null
+    fi
+}
+
+read_runtime_attrs
+read_preflight
+refresh_watchdog_state
+scan_external_thermal
 
 read_algo() {
     local a=""
@@ -385,8 +512,8 @@ status)
     state="unknown"
     _eff_wall=$WALL_C
     _eff_boost=$BOOST
-    if [ "$TEST_WALL" -gt 0 ]; then _eff_wall=$TEST_WALL; fi
-    if [ "$TEST_BOOST" = 1 ]; then _eff_boost=1; fi
+    if [ "$WALL_OFF" = 0 ] && [ "$TEST_WALL" -gt 0 ]; then _eff_wall=$TEST_WALL; fi
+    if [ "$WALL_OFF" = 0 ] && [ "$TEST_BOOST" = 1 ]; then _eff_boost=1; fi
     _eff_release=$RELEASE_C
     if [ "$_eff_release" -ge "$_eff_wall" ]; then
         _eff_release=$(( _eff_wall - 10 ))
@@ -412,6 +539,7 @@ status)
     read_pid "$WDPID"
     wd=0
     pid_alive "$OUT_PID" "thermal_watchdog.sh" && wd=1
+    refresh_watchdog_state
 
     cool=0
     cooling_limited && cool=1
@@ -419,6 +547,12 @@ status)
     tw_read_kernel_trip_c 2>/dev/null && kernel_trip=$OUT_TRIP_C
 
     cjson=""
+    CUR_OVER_REQUEST=0
+    AFTER_LOOP_REQ=""
+    _targets=""
+    if [ -s "$STATE" ]; then
+        _targets=$(sed -n 's/.*"target":\[\([^]]*\)\].*/\1/p' "$STATE" 2>/dev/null | head -n 1)
+    fi
     ci=0
     while [ "$ci" -lt "$CL_COUNT" ]; do
         eval "_cpu=\$CL_CPU_$ci"
@@ -426,7 +560,12 @@ status)
         eval "_node=\$CL_NODE_$ci"
         eval "_absmax=\$CL_MAX_$ci"
         eval "_cceil=\$CL_CEIL_$ci"
-        if [ "$_eff_boost" = 1 ]; then _eff=$_absmax; else _eff=$_cceil; fi
+        _eff=$_cceil
+        if [ "$WALL_OFF" = 1 ]; then
+            _eff=$_absmax
+        elif [ "$_eff_boost" = 1 ]; then
+            _eff=$_absmax
+        fi
         s_cur=""; s_max=""; s_min=""; s_gov=""
         IFS= read -r s_cur < "$_node/scaling_cur_freq" 2>/dev/null
         IFS= read -r s_max < "$_node/scaling_max_freq" 2>/dev/null
@@ -438,12 +577,27 @@ status)
         sanitize "$s_gov"; s_gov=$OUT_STR
         _cpus=$(printf '%s' "$_cpus" | tr ' ' ',')
         if [ "$ci" -gt 0 ]; then cjson="$cjson,"; fi
-        cjson="$cjson{\"cpu\":$_cpu,\"cpus\":\"$_cpus\",\"cur\":$s_cur,\"max\":$s_max,\"min\":$s_min,\"ceil\":$_eff,\"base_ceil\":$_cceil,\"abs_max\":$_absmax,\"gov\":\"$s_gov\"}"
+        _target_req=0
+        _target_req=$(printf '%s' "$_targets" | cut -d, -f$(( ci + 1 )) 2>/dev/null)
+        is_uint "$_target_req" || _target_req=0
+        _after_loop_req="$_target_req"
+        if [ "$s_cur" -gt 0 ] && [ "$s_max" -gt 0 ] && [ "$s_cur" -gt $(( s_max * 98 / 100 )) ]; then
+            CUR_OVER_REQUEST=1
+        fi
+        if [ "$s_max" -lt "$_eff" ] && [ "$_target_req" -gt 0 ] && [ "$s_max" -lt "$_target_req" ]; then
+            CUR_OVER_REQUEST=1
+        fi
+        if [ -n "$AFTER_LOOP_REQ" ]; then AFTER_LOOP_REQ="$AFTER_LOOP_REQ $_after_loop_req"; else AFTER_LOOP_REQ=$_after_loop_req; fi
+        cjson="$cjson{\"cpu\":$_cpu,\"cpus\":\"$_cpus\",\"cur\":$s_cur,\"max\":$s_max,\"min\":$s_min,\"ceil\":$_eff,\"base_ceil\":$_cceil,\"abs_max\":$_absmax,\"requested\":$_target_req,\"gov\":\"$s_gov\"}"
         ci=$(( ci + 1 ))
     done
 
-    printf '{"ts":%s,"version":"%s","wall":%s,"wall_min":%s,"wall_max":%s,"release":%s,"interval":%s,"interval_ms":%s,"strength":%s,"time_ms":%s,"kp":%s,"ki":%s,"kd":%s,"floor":%s,"algo":"%s","margin":%s,"target":%s,"test_boost":%s,"test_wall":%s,"effective_wall":%s,"effective_target":%s,"boost":%s,"wall_off":%s,"daemon":%s,"watchdog":%s,"sensor":%s,"sensor_kind":"%s","cool":%s,"cpu_temp":%s,"kernel_trip_c":%s,"state":"%s","device":{"soc":"%s","model":"%s"},"clusters":[%s],"zones":[%s]}\n' \
-        "$now" "$VER" "$WALL_C" "$MIN_WALL" "$MAX_WALL" "$RELEASE_C" "$INTERVAL" "$INTERVAL_MS" "$STRENGTH" "$TIME_MS" "$KP" "$KI" "$KD" "$FLOOR" "$ALGO" "$MARGIN_C" "$TARGET_C" "$TEST_BOOST" "$TEST_WALL" "$_eff_wall" "$_eff_target" "$BOOST" "$WALL_OFF" "$daemon" "$wd" "$_valid" "$CPU_ZONE_KIND" "$cool" "$tc" "$kernel_trip" "$state" "$DEV_SOC" "$DEV_MODEL" "$cjson" "$zjson"
+    _manual=0
+    [ -e "$MANUAL_FILE" ] && _manual=1
+    _loop=0
+    [ "$WATCHDOG_LOOP" = 1 ] && _loop=1
+    printf '{"ts":%s,"version":"%s","wall":%s,"wall_min":%s,"wall_max":%s,"release":%s,"interval":%s,"interval_ms":%s,"strength":%s,"time_ms":%s,"kp":%s,"ki":%s,"kd":%s,"floor":%s,"algo":"%s","margin":%s,"target":%s,"test_boost":%s,"test_wall":%s,"effective_wall":%s,"effective_target":%s,"boost":%s,"wall_off":%s,"manual_enabled":%s,"preflight":{"safe":%s,"reason":"%s","ts":%s},"startup_loop":%s,"external_thermal":%s,"cpu_limit_detected":%s,"daemon":%s,"watchdog":%s,"sensor":%s,"sensor_kind":"%s","cool":%s,"cpu_temp":%s,"kernel_trip_c":%s,"state":"%s","device":{"soc":"%s","model":"%s","vendor":"%s","brand":"%s"},"props":{"soc":"%s","manufacturer":"%s","brand":"%s","model":"%s","incremental":"%s"},"clusters":[%s],"zones":[%s]}\n' \
+        "$now" "$VER" "$WALL_C" "$MIN_WALL" "$MAX_WALL" "$RELEASE_C" "$INTERVAL" "$INTERVAL_MS" "$STRENGTH" "$TIME_MS" "$KP" "$KI" "$KD" "$FLOOR" "$ALGO" "$MARGIN_C" "$TARGET_C" "$TEST_BOOST" "$TEST_WALL" "$_eff_wall" "$_eff_target" "$BOOST" "$WALL_OFF" "$_manual" "$PREFLIGHT_SAFE" "$PREFLIGHT_REASON" "$LAST_PREFLIGHT" "$_loop" "$PROC_EXTERNAL" "$CUR_OVER_REQUEST" "$daemon" "$wd" "$_valid" "$CPU_ZONE_KIND" "$cool" "$tc" "$kernel_trip" "$state" "$DEV_SOC" "$DEV_MODEL" "$DEV_VENDOR" "$DEV_BRAND" "$PROP_SOC" "$PROP_MANUFACTURER" "$PROP_BRAND" "$PROP_MODEL" "$PROP_INCREMENTAL" "$cjson" "$zjson"
     ;;
 
 set)
@@ -590,6 +744,8 @@ set-wall)
             if [ -e "$WALL_OFF_FILE" ]; then
                 echo '{"ok":false,"err":"remove_failed"}'
             else
+                : > "$MANUAL_FILE" 2>/dev/null
+                rm -f "$LOOP_FILE" "$RECENT_FILE" 2>/dev/null
                 wake_daemon
                 echo '{"ok":true,"wall_off":0}'
             fi
@@ -734,9 +890,23 @@ test-status)
     ;;
 
 components)
+    run_preflight_now
+    scan_external_thermal
     echo "=== 用户态 CPU 温控墙 v$VER ==="
     echo "wall=$WALL_C release=$RELEASE_C margin=$MARGIN_C target=$TARGET_C strength=$STRENGTH time_ms=$TIME_MS kp=$KP ki=$KI kd=$KD floor=$FLOOR algo=$ALGO boost=$BOOST wall_off=$WALL_OFF interval_ms=$INTERVAL_MS test_boost=$TEST_BOOST test_wall=$TEST_WALL"
-    echo "device=$DEV_SOC model=$DEV_MODEL clusters=$CL_COUNT"
+    echo "manual_enabled=$([ -e "$MANUAL_FILE" ] && echo 1 || echo 0) preflight_safe=$PREFLIGHT_SAFE preflight_reason=$PREFLIGHT_REASON startup_loop=$WATCHDOG_LOOP external_thermal=$PROC_EXTERNAL cpu_limit_detected=$CUR_OVER_REQUEST"
+    echo "device=$DEV_SOC model=$DEV_MODEL vendor=$DEV_VENDOR brand=$DEV_BRAND clusters=$CL_COUNT zone_kind=$CPU_ZONE_KIND"
+    echo "props: soc=$PROP_SOC manufacturer=$PROP_MANUFACTURER brand=$PROP_BRAND model=$PROP_MODEL incremental=$PROP_INCREMENTAL"
+    echo "kernel: version=$KERNEL_VER cmdline=$KERNEL_CMD"
+    echo "preflight.json:"
+    if [ -s "$PREFLIGHT_PATH" ]; then
+        head -c 1200 "$PREFLIGHT_PATH" 2>/dev/null
+        echo
+    else
+        echo "(none)"
+    fi
+    echo "external/related names:$PROC_NAMES"
+    echo "external pids:$COMP_PROC_STATE related pids:$COMP_PROC_NAMES"
     read_pid "$PIDFILE"
     if pid_alive "$OUT_PID" "thermal_daemon.sh"; then
         echo "daemon=$OUT_PID (running)"
@@ -759,7 +929,7 @@ components)
         eval "_absmax=\$CL_MAX_$ci"
         eval "_amin=\$CL_MIN_$ci"
         eval "_cceil=\$CL_CEIL_$ci"
-        if [ "$BOOST" = 1 ]; then _eff=$_absmax; else _eff=$_cceil; fi
+        if [ "$WALL_OFF" = 1 ] || [ "$BOOST" = 1 ]; then _eff=$_absmax; else _eff=$_cceil; fi
         echo "cluster$ci cpu=$_cpu cpus=[$_cpus] abs_max=$_absmax abs_min=$_amin cfg_ceil=$_cceil eff_ceil=$_eff"
         ci=$(( ci + 1 ))
     done
@@ -817,7 +987,10 @@ components)
         t=""
         IFS= read -r t < "$zf" 2>/dev/null
         to_c "$t" && _tstr="${OUT_C}C" || _tstr="?"
-        echo "[$ty] temp=$_tstr"
+        _zpath=${zd##*/thermal_zone}
+        _zgov=""
+        IFS= read -r _zgov < "$zd/governor" 2>/dev/null
+        echo "[$ty] zone=$_zpath governor=${_zgov:-unknown} temp=$_tstr"
         for tp in "$zd"/trip_point_*_temp; do
             [ -f "$tp" ] || continue
             _idx=${tp##*trip_point_}
@@ -849,8 +1022,23 @@ components)
 
     echo "=== related processes ==="
     ps -A -o PID,ARGS 2>/dev/null | \
-        grep -E 'thermal-engine|thermal-service|perfservice|perf2-hal|performance-V1|sm8750\.tuner|thermal_daemon|thermal_watchdog' | \
+        grep -E 'thermal-engine|thermal-service|mi_thermald|thermal_hal|perfservice|perf2-hal|performance-V1|sm8750\.tuner|thermal_daemon|thermal_watchdog' | \
         grep -v grep | head -20
+    echo
+
+    echo "=== thermal zone governor / class scan ==="
+    for c in "$SYS"/class/thermal/cooling_device*; do
+        [ -d "$c" ] || continue
+        _cty=""
+        _ccur=""
+        IFS= read -r _cty < "$c/type" 2>/dev/null
+        IFS= read -r _ccur < "$c/cur_state" 2>/dev/null
+        case "$_cty" in
+            *cpu*|*cluster*|*thermal-pause*|*hotplug*)
+                echo "active-check $(basename "$c") type=$_cty state=${_ccur:-?}"
+                ;;
+        esac
+    done
     echo
 
     echo "=== known performance / dangerous modules ==="
@@ -908,7 +1096,36 @@ components)
     echo
     ;;
 
+diagnostics)
+    echo "=== diagnostic single report v$VER ==="
+    if [ -s "$PREFLIGHT_PATH" ]; then
+        echo "### preflight ###"
+        head -c 1200 "$PREFLIGHT_PATH" 2>/dev/null
+        echo
+    fi
+    echo "### status ###"
+    sh "$0" status 2>/dev/null
+    echo "### components ###"
+    sh "$0" components 2>/dev/null
+    echo "### log ###"
+    sh "$0" log 2>/dev/null
+    echo "### fix guidance ###"
+    if [ "$PREFLIGHT_SAFE" = 0 ]; then
+        _pr="$PREFLIGHT_CURRENT_REASON"
+        [ -z "$_pr" ] && _pr=$PREFLIGHT_REASON
+        echo "preflight safe=0 reason=$_pr; inspect preflight.json zones/clusters/cooling and fix discovery before auto-enable."
+    fi
+    if [ -e "$MANUAL_FILE" ]; then echo "manual_enabled=1 marker present; user confirmed safety mode."; fi
+    if [ "$WATCHDOG_LOOP" = 1 ]; then echo "startup_loop=1 marker present; keep module wall_off and review daemon_recent.log/daemon.log before restart."; fi
+    echo "next: compare props/kernel with preflight cluster paths, zone types/cooling and cluster max-request observations."
+    ;;
+
 log)
+    run_preflight_now
+    scan_external_thermal
+    echo "=== preflight.json ==="
+    if [ -s "$PREFLIGHT_PATH" ]; then cat "$PREFLIGHT_PATH" 2>/dev/null; else echo "(none)"; fi
+    echo
     echo "=== daemon.log (last 60) ==="
     if [ -s "$LOG" ]; then
         tail -n 60 "$LOG" 2>/dev/null
@@ -936,9 +1153,13 @@ log)
     else
         echo "(none)"
     fi
+    echo
+    echo "=== startup loop ==="
+    if [ -e "$LOOP_FILE" ]; then echo "guard=1"; else echo "guard=0"; fi
+    if [ -s "$RECENT_FILE" ]; then tail -n 12 "$RECENT_FILE" 2>/dev/null; else echo "(none)"; fi
     ;;
 
 *)
-    echo "usage: thermal_ctl.sh status|set <wall>|set-algo <pid|legacy>|set-boost <on|off>|set-wall <on|off>|set-interval <ms>|set-pid <target|kp|ki|kd|floor|strength|time> <value>|reset-pid|set-strength <0..100>|test-start|test-status|test-stop|components|log"
+    echo "usage: thermal_ctl.sh status|set <wall>|set-algo <pid|legacy>|set-boost <on|off>|set-wall <on|off>|set-interval <ms>|set-pid <target|kp|ki|kd|floor|strength|time> <value>|reset-pid|set-strength <0..100>|test-start|test-status|test-stop|components|log|diagnostics"
     ;;
 esac

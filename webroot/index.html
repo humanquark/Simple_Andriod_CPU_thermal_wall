@@ -201,6 +201,12 @@
     background:var(--warn-bg);border-radius:14px;padding:9px 12px;
   }
   .mode-warn.show{display:block}
+  .manual-note{
+    display:flex;flex-direction:column;gap:8px;margin-bottom:12px;padding:12px 13px;
+    border-radius:16px;background:var(--warn-bg);color:var(--error);
+    font-size:11.5px;line-height:1.6;
+  }
+  .manual-note button{align-self:flex-start;margin-top:0}
   .algo-row{
     display:flex;align-items:center;justify-content:space-between;gap:12px;
     margin-top:14px;padding-top:14px;border-top:1px solid var(--cell-border);
@@ -412,6 +418,11 @@
     </button>
   </header>
 
+  <div class="manual-note" id="manualNote" style="display:none">
+    <div id="manualNoteText"></div>
+    <div id="manualNoteReason" class="note" style="color:var(--error);padding:0"></div>
+    <button class="btn-ghost" id="manualEnableBtn" type="button">已确认诊断，手动启用温控墙</button>
+  </div>
   <div class="warn-bar" id="warnBar">守护进程未运行：请确认模块已启用并重启；当前仅系统默认温控生效。</div>
 
   <section class="glass summary">
@@ -785,6 +796,7 @@
     if (s === 'moderate') return '调节中';
     if (s === 'released') return '已释放';
     if (s === 'off') return '已关闭';
+    if (s === 'manual') return '待手动启用';
     return '无数据';
   }
 
@@ -812,6 +824,10 @@
   var pidBusy = false;
   var intervalFocused = false;
   var wallOff = false;
+  var manualNeeded = false;
+  var preflightSafe = true;
+  var preflightReason = '';
+  var startupLoop = false;
   var boostOn = false;
   var boostBusy = false;
   var wallBusy = false;
@@ -1229,7 +1245,9 @@
   stateBadge.addEventListener('click', function(){
     if (wallBusy || !lastData) return;
     var turnOn = wallOff;
-    if (!turnOn) {
+    if (!turnOn && manualNeeded) {
+      if (!window.confirm('当前设备被预检判定为存在未知或外部温控逻辑，尚未启用温度墙。已查看诊断并确认手动启用？')) return;
+    } else if (!turnOn) {
       if (!window.confirm('关闭本模块的温控墙？关闭后本模块不再按温度限制 CPU 频率，系统自身 105℃ 温控仍会生效。\n\n之后点顶部“已关闭”即可重新打开。')) return;
     }
     wallBusy = true;
@@ -1253,6 +1271,37 @@
       wallBusy = false;
       stateBadge.disabled = false;
       toast('切换失败: ' + (err && err.message ? err.message : '命令错误'));
+      refresh();
+    });
+  });
+
+  var manualEnableBtn = $('manualEnableBtn');
+  if (manualEnableBtn) manualEnableBtn.addEventListener('click', function(){
+    if (wallBusy || !lastData) return;
+    if (!window.confirm('已确认诊断并把单条诊断信息发给开发者？确认后将手动启用温控墙。')) return;
+    wallBusy = true;
+    stateBadge.disabled = true;
+    manualEnableBtn.disabled = true;
+    ctl('set-wall on', 8000).then(function(out){
+      wallBusy = false;
+      stateBadge.disabled = false;
+      manualEnableBtn.disabled = false;
+      var r = null;
+      try { r = JSON.parse(String(out).trim()); } catch(e) {}
+      if (r && r.ok) {
+        wallOff = false;
+        manualNeeded = false;
+        toast('已手动启用本模块温控墙');
+        setTimeout(refresh, 250);
+      } else {
+        toast('启用失败' + (r && r.err ? ': ' + r.err : ''));
+        refresh();
+      }
+    }, function(err){
+      wallBusy = false;
+      stateBadge.disabled = false;
+      manualEnableBtn.disabled = false;
+      toast('启用失败: ' + (err && err.message ? err.message : '命令错误'));
       refresh();
     });
   });
@@ -1310,16 +1359,19 @@
   }
   function updateTestUi(){
     var btn = $('testBtn');
+    var notReady = wallOff || manualNeeded;
     if (btn) {
       btn.textContent = testRunning ? '测试中…' : '开始测试';
-      btn.disabled = testRunning || wallOff;
+      btn.disabled = testRunning || notReady;
     }
     var stop = $('testStop');
     if (stop) stop.style.display = testRunning ? '' : 'none';
     var us = $('boostSwitch');
-    if (us) us.disabled = testRunning || wallOff;
+    if (us) us.disabled = testRunning || notReady;
     var sb = $('stateBadge');
     if (sb) sb.disabled = wallBusy || testRunning || !lastData;
+    var mb = $('manualEnableBtn');
+    if (mb) mb.disabled = wallBusy || testRunning || !lastData;
     var bs = $('algoSeg').getElementsByTagName('button');
     for (var i = 0; i < bs.length; i++) bs[i].disabled = testRunning;
     var live = $('testLive');
@@ -1447,7 +1499,7 @@
 
   $('testBtn').addEventListener('click', function(){
     if (testRunning) return;
-    if (wallOff) { toast('请先点顶部状态打开温控墙'); return; }
+    if (wallOff || manualNeeded) { toast('请先确认诊断并手动启用温控墙'); return; }
     if (!window.confirm('烤机会让 CPU 短时满载并明显发热，约 15 秒，可随时停止。继续？')) return;
     testPollFails = 0;
     ctl('test-start', 8000).then(function(out){
@@ -1910,6 +1962,10 @@
     targetC = Number(d.target);
     if (!isFinite(targetC)) targetC = Number(d.wall) || 95;
     wallOff = (Number(d.wall_off) === 1);
+    manualNeeded = wallOff && Number(d.manual_enabled) !== 1;
+    preflightSafe = !d.preflight || Number(d.preflight.safe) !== 0;
+    preflightReason = (d.preflight && d.preflight.reason) ? String(d.preflight.reason) : 'unknown';
+    startupLoop = Number(d.startup_loop) === 1;
     if (!boostBusy) {
       boostOn = (Number(d.boost) === 1);
       var _bs = $('boostSwitch');
@@ -1930,15 +1986,29 @@
     $('cpuTemp').textContent = sensor ? String(t) : '--';
 
     var badge = $('stateBadge');
-    var badgeState = wallOff ? 'off' : (sensor ? (d.state || 'released') : 'unknown');
+    var badgeState = manualNeeded ? 'unknown' : (wallOff ? 'off' : (sensor ? (d.state || 'released') : 'unknown'));
     badge.className = 'badge' + (badgeState && badgeState !== 'unknown' ? ' ' + badgeState : ' unknown');
-    badge.textContent = wallOff ? '已关闭' : (sensor ? stateLabel(d.state) : '无数据');
+    badge.textContent = manualNeeded ? '待手动启用' : (wallOff ? '已关闭' : (sensor ? stateLabel(d.state) : '无数据'));
     badge.disabled = wallBusy || testRunning || !lastData;
-    badge.title = wallOff ? '点击重新打开本模块温控墙' : '点击关闭本模块温控墙';
+    badge.title = manualNeeded ? '已查看诊断后，点击手动启用本模块温控墙' : (wallOff ? '点击重新打开本模块温控墙' : '点击关闭本模块温控墙');
     badge.setAttribute('aria-label', badge.title);
 
+    var manualNote = $('manualNote');
+    if (manualNote) {
+      manualNote.style.display = manualNeeded ? '' : 'none';
+      if (manualNeeded) {
+        $('manualNoteText').textContent = '开机只读预检发现未预料的温控逻辑或外部频率限制：为安全起见，本模块尚未启用温度墙。请先展开并复制“诊断数据（复制给开发者）”，确认后再手动启用。';
+        $('manualNoteReason').textContent = '预检原因：' + preflightReason +
+          (startupLoop ? ' · 检测到守护启动循环保护' : '') +
+          (Number(d.external_thermal) === 1 ? ' · 发现外部温控进程' : '') +
+          (Number(d.cpu_limit_detected) === 1 ? ' · 检测到已有系统限频' : '');
+      }
+    }
+
     var msg = '';
-    if (wallOff) {
+    if (manualNeeded) {
+      msg = '预检发现未预料的温控逻辑，温控墙不会在开机时自动启用。请先复制诊断信息并在确认后手动启用。';
+    } else if (wallOff) {
       msg = '本模块温控墙已关闭：不再按温度限制 CPU 频率。系统自身 105℃ 温控仍会生效；点击顶部“已关闭”可重新打开。';
     } else if (!sensor) {
       msg = '读取不到 CPU 温度：请检查热区或重启后再试（本模块不会在无读数时限频）。';
@@ -1961,7 +2031,12 @@
       (maxList.length ? '（' + maxList.join(' / ') + '）' : '') + '；温度墙继续生效';
 
     var sysNote = '';
-    if (wallOff) {
+    if (manualNeeded) {
+      sysNote = '安全模式：本模块未写入频率；' +
+        (Number(d.external_thermal) === 1 ? '检测到外部温控进程；' : '') +
+        (Number(d.cpu_limit_detected) === 1 ? '检测到已有系统限频；' : '') +
+        '请先复制诊断信息并确认。';
+    } else if (wallOff) {
       sysNote = '本模块已停止调节；系统 cooling / msm_performance 及安全墙仍会独立生效。';
     } else if (Number(d.test_boost) === 1) {
       sysNote = '烤机测试自动提速中；测试结束自动恢复。若系统锁频，测试墙会临时降到 70℃。';
@@ -2081,18 +2156,12 @@
     if (diagBusy) return;
     diagBusy = true;
     $('diagBox').value = '生成中…';
-    Promise.all([
-      ctl('status', 20000),
-      ctl('components', 20000),
-      ctl('log', 20000)
-    ]).then(function(res){
+    ctl('diagnostics', 30000).then(function(res){
       diagBusy = false;
-      $('diagBox').value = '### status ###\n' + res[0] +
-        '\n### components ###\n' + res[1] +
-        '\n### log ###\n' + res[2];
+      $('diagBox').value = res;
     }, function(err){
       diagBusy = false;
-      $('diagBox').value = '生成失败：' + (err && err.message ? err.message : '命令错误') +
+      $('diagBox').value = '单条诊断生成失败：' + (err && err.message ? err.message : '命令错误') +
         '\n请确认模块已启用，并检查 root 权限。';
     });
   }

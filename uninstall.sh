@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# userspace thermal wall uninstall v0.5.0-pre2
+# userspace thermal wall uninstall v0.5.0-pre3
 # 停止看门狗/守护，把所有已发现集群的 scaling_max_freq 恢复到 cpuinfo_max，
 # 并把 sysfs 权限恢复为 0444（与系统默认一致）。
 
@@ -73,23 +73,26 @@ pkill -9 -f "thermal_wall_stress" 2>/dev/null
 # 等 daemon 真正退出，避免它在我们恢复频率后又写一次
 wait_gone "$DIR/thermal_daemon.sh" || true
 
-# 2) 恢复所有集群的频率上限到硬件最大值
-tw_discover_clusters
-tw_validate_clusters
-_i=0
-while [ "$_i" -lt "$CL_COUNT" ]; do
-    eval "_node=\$CL_NODE_$_i"
-    eval "_f=\$CL_MAX_$_i"
-    if [ -e "$_node/scaling_max_freq" ] && is_uint "$_f" && [ "$_f" -gt 0 ]; then
-        chmod 644 "$_node/scaling_max_freq" 2>/dev/null
-        echo "$_f" > "$_node/scaling_max_freq" 2>/dev/null
-        chmod 444 "$_node/scaling_max_freq" 2>/dev/null
-    fi
-    _i=$(( _i + 1 ))
-done
+# 2) 只在本模块开启时恢复频率；安全模式/墙关闭时不反抬系统已有上限。
+if [ ! -e "$DIR/wall_off" ]; then
+    tw_discover_clusters
+    tw_validate_clusters
+    _i=0
+    while [ "$_i" -lt "$CL_COUNT" ]; do
+        eval "_node=\$CL_NODE_$_i"
+        eval "_f=\$CL_MAX_$_i"
+        if [ -e "$_node/scaling_max_freq" ] && is_uint "$_f" && [ "$_f" -gt 0 ]; then
+            chmod 644 "$_node/scaling_max_freq" 2>/dev/null
+            echo "$_f" > "$_node/scaling_max_freq" 2>/dev/null
+            chmod 444 "$_node/scaling_max_freq" 2>/dev/null
+        fi
+        _i=$(( _i + 1 ))
+    done
+fi
 
 # 3) 清理状态（包括自检、boost/墙开关/算法/缓存）
 rm -f "$PIDFILE" "$WDPID" "$STOP" "$DIR/state.json" "$DIR/daemon.log" \
       "$DIR/test.json" "$DIR/test.status" "$DIR/test.pid" "$DIR/test_load.pid" "$DIR/test.log" \
       "$DIR/unlock" "$DIR/boost" "$DIR/wall_off" "$DIR/algo" "$DIR/device.info" \
-      "$DIR/zones.list" "$DIR/zones.kind" "$DIR/wake" "$DIR/test_boost" "$DIR/test_wall" "$DIR/.v045" 2>/dev/null
+      "$DIR/zones.list" "$DIR/zones.kind" "$DIR/wake" "$DIR/test_boost" "$DIR/test_wall" "$DIR/.v045" \
+      "$DIR/preflight.json" "$DIR/wall_manual" "$DIR/startup_loop" "$DIR/daemon_recent.log" 2>/dev/null
