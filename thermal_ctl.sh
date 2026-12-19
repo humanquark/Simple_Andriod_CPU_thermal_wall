@@ -1,6 +1,6 @@
 #!/system/bin/sh
 # thermal_ctl.sh v4.2.0 — WebUI 调用的查询/设置脚本
-# 用法: thermal_ctl.sh status | set <wall> | set-algo <pid|legacy> | components | log
+# 用法: thermal_ctl.sh status | set <wall> | set-algo <pid|legacy> | set-unlock <on|off> | components | log
 
 PATH=/system/bin:/system/xbin:/vendor/bin:/odm/bin:$PATH
 export PATH
@@ -35,6 +35,8 @@ INTERVAL=1
 MARGIN_C=$DEFAULT_MARGIN_C
 ALGO="pid"
 ALGO_FILE="$DIR/algo"
+UNLOCK=0
+UNLOCK_FILE="$DIR/unlock"
 SILVER_CEIL=""
 PRIME_CEIL=""
 C0_MIN=$DEFAULT_SILVER_MIN
@@ -180,6 +182,10 @@ target_temp() {
     fi
 }
 
+read_unlock() {
+    if [ -e "$UNLOCK_FILE" ]; then UNLOCK=1; else UNLOCK=0; fi
+}
+
 pid_alive() {
     local p="$1" pat="$2"
     is_uint "$p" || return 1
@@ -221,6 +227,7 @@ load_min
 load_ceil
 load_cfg
 read_algo
+read_unlock
 target_temp
 version
 
@@ -270,6 +277,7 @@ status)
             state="released"
         fi
     fi
+    if [ "$UNLOCK" = 1 ]; then state="unlocked"; fi
 
     read_pid "$PIDFILE"
     daemon=0
@@ -302,8 +310,8 @@ status)
     sanitize "$s_gov"; s_gov=$OUT_STR
     sanitize "$p_gov"; p_gov=$OUT_STR
 
-    printf '{"ts":%s,"version":"%s","wall":%s,"wall_min":%s,"wall_max":%s,"release":%s,"interval":%s,"algo":"%s","margin":%s,"target":%s,"daemon":%s,"watchdog":%s,"sensor":%s,"cool":%s,"cpu_temp":%s,"state":"%s","freq":{"silver":{"cur":%s,"max":%s,"min":%s,"ceil":%s,"gov":"%s"},"prime":{"cur":%s,"max":%s,"min":%s,"ceil":%s,"gov":"%s"}},"zones":[%s]}\n' \
-        "$now" "$VER" "$WALL_C" "$MIN_WALL" "$MAX_WALL" "$RELEASE_C" "$INTERVAL" "$ALGO" "$MARGIN_C" "$TARGET_C" "$daemon" "$wd" "$sensor" "$cool" "$tc" "$state" \
+    printf '{"ts":%s,"version":"%s","wall":%s,"wall_min":%s,"wall_max":%s,"release":%s,"interval":%s,"algo":"%s","margin":%s,"target":%s,"unlock":%s,"daemon":%s,"watchdog":%s,"sensor":%s,"cool":%s,"cpu_temp":%s,"state":"%s","freq":{"silver":{"cur":%s,"max":%s,"min":%s,"ceil":%s,"gov":"%s"},"prime":{"cur":%s,"max":%s,"min":%s,"ceil":%s,"gov":"%s"}},"zones":[%s]}\n' \
+        "$now" "$VER" "$WALL_C" "$MIN_WALL" "$MAX_WALL" "$RELEASE_C" "$INTERVAL" "$ALGO" "$MARGIN_C" "$TARGET_C" "$UNLOCK" "$daemon" "$wd" "$sensor" "$cool" "$tc" "$state" \
         "$s_cur" "$s_max" "$s_min" "$SILVER_CEIL" "$s_gov" \
         "$p_cur" "$p_max" "$p_min" "$PRIME_CEIL" "$p_gov" "$zjson"
     ;;
@@ -331,6 +339,30 @@ set)
     fi
     ;;
 
+set-unlock)
+    u=$2
+    case "$u" in
+        on|1)
+            if : > "$UNLOCK_FILE" 2>/dev/null; then
+                echo '{"ok":true,"unlock":1}'
+            else
+                echo '{"ok":false,"err":"write_failed"}'
+            fi
+            ;;
+        off|0)
+            rm -f "$UNLOCK_FILE" 2>/dev/null
+            if [ -e "$UNLOCK_FILE" ]; then
+                echo '{"ok":false,"err":"remove_failed"}'
+            else
+                echo '{"ok":true,"unlock":0}'
+            fi
+            ;;
+        *)
+            echo '{"ok":false,"err":"bad_unlock"}'
+            ;;
+    esac
+    ;;
+
 set-algo)
     a=$2
     case "$a" in
@@ -348,7 +380,7 @@ set-algo)
 
 components)
     echo "=== thermal_wall v$VER ==="
-    echo "wall=$WALL_C release=$RELEASE_C margin=$MARGIN_C target=$TARGET_C algo=$ALGO interval=$INTERVAL"
+    echo "wall=$WALL_C release=$RELEASE_C margin=$MARGIN_C target=$TARGET_C algo=$ALGO unlock=$UNLOCK interval=$INTERVAL"
     read_pid "$PIDFILE"
     if pid_alive "$OUT_PID" "thermal_daemon.sh"; then
         echo "daemon=$OUT_PID (running)"
@@ -510,6 +542,6 @@ log)
     ;;
 
 *)
-    echo "usage: thermal_ctl.sh status|set <wall>|set-algo <pid|legacy>|components|log"
+    echo "usage: thermal_ctl.sh status|set <wall>|set-algo <pid|legacy>|set-unlock <on|off>|components|log"
     ;;
 esac

@@ -30,6 +30,7 @@ STATE="$DIR/state.json"
 PIDFILE="$DIR/daemon.pid"
 LOG="$DIR/daemon.log"
 ALGO_FILE="$DIR/algo"
+UNLOCK_FILE="$DIR/unlock"
 
 MIN_WALL=70
 MAX_WALL=105
@@ -49,6 +50,7 @@ RELEASE_C=85
 INTERVAL=1
 MARGIN_C=$DEFAULT_MARGIN_C
 ALGO="pid"
+UNLOCK=0
 SILVER_CEIL=$DEFAULT_SILVER_CEIL
 PRIME_CEIL=$DEFAULT_PRIME_CEIL
 C0_MIN=$DEFAULT_SILVER_MIN
@@ -488,7 +490,8 @@ while :; do
 
     read_algo
     ALGO=$OUT_ALGO
-    _sig="$WALL_C:$RELEASE_C:$MARGIN_C"
+    if [ -e "$UNLOCK_FILE" ]; then UNLOCK=1; else UNLOCK=0; fi
+    _sig="$WALL_C:$RELEASE_C:$MARGIN_C:$ALGO:$UNLOCK"
     if [ "$ALGO" != "$ALGO_PREV" ] || [ "$_sig" != "$CTRL_SIG_PREV" ]; then
         BIAS=0
         SLOPE_F=0
@@ -496,7 +499,7 @@ while :; do
         PREV_MS=0
         ALGO_PREV=$ALGO
         CTRL_SIG_PREV=$_sig
-        log_event "control reset: algo=$ALGO wall=$WALL_C release=$RELEASE_C margin=$MARGIN_C"
+        log_now "control reset: algo=$ALGO wall=$WALL_C release=$RELEASE_C margin=$MARGIN_C unlock=$UNLOCK"
     fi
 
     if [ -z "$ZONES" ]; then
@@ -538,7 +541,11 @@ while :; do
     if [ "$_valid" = 1 ]; then
         _tc=$_maxt
 
-        if [ "$ALGO" = "pid" ]; then
+        if [ "$UNLOCK" = 1 ]; then
+            # 解锁本模块的温控墙：把本模块 max 请求抬到 ceiling；系统独立 QoS 仍会生效
+            _raw0=$SILVER_CEIL
+            _raw6=$PRIME_CEIL
+        elif [ "$ALGO" = "pid" ]; then
             pid_step "$_maxmc" "$OUT_MS" "$WALL_C" "$RELEASE_C" "$MARGIN_C"
             _out0=$OUT_PPM
             _raw0=$(( C0_MIN + (SILVER_CEIL - C0_MIN) * _out0 / 1000000 ))
@@ -570,7 +577,9 @@ while :; do
         REQ6=$OUT_REQ
         REQ_TS6=$OUT_TS
 
-        if [ "$_tc" -ge "$WALL_C" ]; then
+        if [ "$UNLOCK" = 1 ]; then
+            _state="unlocked"
+        elif [ "$_tc" -ge "$WALL_C" ]; then
             _state="throttling"
         elif [ "$_tc" -gt "$RELEASE_C" ]; then
             _state="moderate"
@@ -602,8 +611,8 @@ while :; do
         if [ "$_state" != "$PREV_STATE" ] || [ $(( _now - STATE_TS )) -ge 10 ]; then
             _epoch=$(date +%s 2>/dev/null)
             case "$_epoch" in ''|*[!0-9]*) _epoch=0 ;; esac
-            printf '{"ts":%s,"temp":%s,"wall":%s,"release":%s,"margin":%s,"algo":"%s","bias":%s,"slope":%s,"state":"%s","sensor":%s,"target":[%s,%s],"max":[%s,%s]}\n' \
-                "$_epoch" "${_maxt:-0}" "$WALL_C" "$RELEASE_C" "$MARGIN_C" "$ALGO" "$BIAS" "$SLOPE_F" "$_state" "$_valid" \
+            printf '{"ts":%s,"temp":%s,"wall":%s,"release":%s,"margin":%s,"algo":"%s","unlock":%s,"bias":%s,"slope":%s,"state":"%s","sensor":%s,"target":[%s,%s],"max":[%s,%s]}\n' \
+                "$_epoch" "${_maxt:-0}" "$WALL_C" "$RELEASE_C" "$MARGIN_C" "$ALGO" "$UNLOCK" "$BIAS" "$SLOPE_F" "$_state" "$_valid" \
                 "$_t0" "$_t6" "$_m0" "$_m6" > "$STATE.tmp" 2>/dev/null && \
                 mv -f "$STATE.tmp" "$STATE" 2>/dev/null
             STATE_TS=$_now
@@ -626,7 +635,7 @@ while :; do
     fi
 
     # 墙附近自适应快轮询（0.2s），远离墙时按 INTERVAL 慢轮询，降低常驻开销
-    if [ "$_valid" = 1 ] && [ "$_tc" -ge $(( WALL_C - FAST_BAND_C )) ]; then
+    if [ "$UNLOCK" = 0 ] && [ "$_valid" = 1 ] && [ "$_tc" -ge $(( WALL_C - FAST_BAND_C )) ]; then
         sleep "$FAST_SLEEP"
     else
         sleep "$INTERVAL"

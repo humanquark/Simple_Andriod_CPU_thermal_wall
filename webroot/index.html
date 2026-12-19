@@ -146,6 +146,34 @@
   .badge.unlocked{background:var(--throttle-bg);color:var(--error)}
   .badge.unknown{background:var(--surface-variant);color:var(--on-surface-variant)}
   .sysnote{font-size:11px;color:var(--outline);margin-top:10px;line-height:1.5}
+  .mode-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  .mode-warn{
+    display:none;margin-top:12px;
+    font-size:11.5px;line-height:1.6;color:var(--error);
+    background:var(--warn-bg);border-radius:14px;padding:9px 12px;
+  }
+  .mode-warn.show{display:block}
+  .algo-row{
+    display:flex;align-items:center;justify-content:space-between;gap:12px;
+    margin-top:14px;padding-top:14px;border-top:1px solid var(--cell-border);
+  }
+  .seg{display:flex;gap:2px;padding:3px;border-radius:999px;background:var(--surface-variant);flex:0 0 auto}
+  .seg-btn{
+    border:none;background:transparent;color:var(--on-surface-variant);
+    font-size:11.5px;font-weight:600;padding:7px 12px;border-radius:999px;cursor:pointer;
+    -webkit-tap-highlight-color:transparent;
+  }
+  .seg-btn.active{background:var(--primary);color:var(--on-primary);box-shadow:0 2px 8px var(--btn-shadow)}
+  .switch{position:relative;display:inline-block;width:50px;height:30px;flex:0 0 auto}
+  .switch input{position:absolute;left:0;top:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer;z-index:2}
+  .switch .track{position:absolute;inset:0;border-radius:999px;background:var(--track);transition:background .2s}
+  .switch .track:before{
+    content:'';position:absolute;width:24px;height:24px;left:3px;top:3px;border-radius:50%;
+    background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.3);transition:transform .2s;
+  }
+  .switch input:checked + .track{background:var(--error)}
+  .switch input:checked + .track:before{transform:translateX(20px)}
+  .switch input:focus-visible + .track{outline:2px solid var(--primary);outline-offset:2px}
   .icon-btn{
     width:40px;height:40px;flex:0 0 auto;
     display:flex;align-items:center;justify-content:center;
@@ -316,6 +344,32 @@
     <button class="btn" id="applyBtn">应用温度墙</button>
   </section>
 
+  <section class="glass card" id="modeCard">
+    <div class="card-title" style="margin-bottom:12px">控制模式</div>
+    <div class="mode-row">
+      <div>
+        <div class="card-title" style="font-size:13.5px">解锁最大频率</div>
+        <div class="card-sub">开启后暂停本模块的温控墙；关闭自动恢复</div>
+      </div>
+      <label class="switch" aria-label="解锁最大频率">
+        <input type="checkbox" id="unlockSwitch">
+        <span class="track"></span>
+      </label>
+    </div>
+    <div class="mode-warn" id="unlockWarn">已解锁：本模块不再按温度限制 max；系统 cooling、msm_performance 等独立上限仍然生效。</div>
+    <div class="algo-row">
+      <div>
+        <div class="card-title" style="font-size:13.5px">控制算法</div>
+        <div class="card-sub">PID·AIMD 更贴近墙温；旧版线性可回退对比</div>
+      </div>
+      <div class="seg" id="algoSeg">
+        <button class="seg-btn" data-algo="pid" type="button">PID</button>
+        <button class="seg-btn" data-algo="legacy" type="button">旧版线性</button>
+      </div>
+    </div>
+    <div class="note" style="margin-top:12px">解锁只能解除本模块自己的 max 请求；内核 cooling、msm_performance 等独立上限由系统保留，无法也不应关闭。</div>
+  </section>
+
   <details class="glass" id="zonesDetails">
     <summary>
       <span>温区温度 <span class="sub" id="zoneCount" style="font-weight:400;font-size:11px;color:var(--outline)"></span></span>
@@ -471,6 +525,7 @@
     if (s === 'throttling') return '限频中';
     if (s === 'moderate') return '调节中';
     if (s === 'released') return '已释放';
+    if (s === 'unlocked') return '已解锁';
     return '无数据';
   }
 
@@ -481,6 +536,12 @@
   var lastData = null;
   var fails = 0;
   var applying = false;
+  var algo = 'pid';
+  var margin = 2;
+  var targetC = 93;
+  var unlocked = false;
+  var unlockBusy = false;
+  var algoBusy = false;
 
   function updateSliderUi(v, rel){
     v = Math.round(Number(v));
@@ -491,7 +552,13 @@
     if (!isFinite(rel) || rel >= v) rel = Math.max(40, v - 10);
     $('wallVal').textContent = v + '℃';
     $('scaleRelease').textContent = '释放 ' + rel + '℃';
-    $('releaseSub').textContent = '≤ ' + rel + '℃ 全释放，' + v + '℃ 满限';
+    if (algo === 'pid') {
+      var tgt = v - margin;
+      if (tgt < 0) tgt = 0;
+      $('releaseSub').textContent = 'PID 目标 ' + tgt + '℃ · 硬墙 ' + v + '℃ · 基准 ' + rel + '℃ 释放';
+    } else {
+      $('releaseSub').textContent = '≤ ' + rel + '℃ 全释放，' + v + '℃ 满限';
+    }
     $('scaleMin').textContent = wallMin + '℃';
     $('scaleMax').textContent = wallMax + '℃';
     var pct = (wallMax > wallMin) ? (v - wallMin) / (wallMax - wallMin) * 100 : 0;
@@ -535,6 +602,72 @@
     });
   }
 
+  var unlockSwitch = $('unlockSwitch');
+  unlockSwitch.addEventListener('change', function(){
+    if (unlockBusy) return;
+    var want = unlockSwitch.checked;
+    if (want) {
+      var w = $('wallVal').textContent;
+      if (!window.confirm('开启后会暂停本模块的温控墙（当前 ' + w + '），本模块请求最高频率；系统自身 cooling/限频仍会生效，可能明显发热。继续？')) {
+        unlockSwitch.checked = false;
+        return;
+      }
+    }
+    unlockBusy = true;
+    ctl('set-unlock ' + (want ? 'on' : 'off'), 8000).then(function(out){
+      unlockBusy = false;
+      var r = null;
+      try { r = JSON.parse(String(out).trim()); } catch(e) {}
+      if (r && r.ok) {
+        unlocked = (Number(r.unlock) === 1);
+        unlockSwitch.checked = unlocked;
+        $('unlockWarn').classList.toggle('show', unlocked);
+        toast(unlocked ? '已解锁最大频率（墙暂停）' : '已恢复温控墙');
+        setTimeout(refresh, 300);
+      } else {
+        unlockSwitch.checked = !want;
+        toast('设置失败' + (r && r.err ? ': ' + r.err : ''));
+        refresh();
+      }
+    }, function(err){
+      unlockBusy = false;
+      unlockSwitch.checked = !want;
+      toast('设置失败: ' + (err && err.message ? err.message : '命令错误'));
+      refresh();
+    });
+  });
+
+  var algoButtons = $('algoSeg').getElementsByTagName('button');
+  var _ai;
+  for (_ai = 0; _ai < algoButtons.length; _ai++) {
+    (function(btn){
+      btn.addEventListener('click', function(){
+        var a = btn.getAttribute('data-algo');
+        if (algoBusy || a === algo) return;
+        algoBusy = true;
+        ctl('set-algo ' + a, 8000).then(function(out){
+          algoBusy = false;
+          var r = null;
+          try { r = JSON.parse(String(out).trim()); } catch(e) {}
+          if (r && r.ok) {
+            algo = (r.algo === 'legacy') ? 'legacy' : 'pid';
+            renderAlgo();
+            if (lastData) updateSliderUi(lastData.wall, lastData.release);
+            toast('控制算法: ' + (algo === 'pid' ? 'PID·AIMD' : '旧版线性'));
+            setTimeout(refresh, 300);
+          } else {
+            toast('切换失败' + (r && r.err ? ': ' + r.err : ''));
+            refresh();
+          }
+        }, function(err){
+          algoBusy = false;
+          toast('切换失败: ' + (err && err.message ? err.message : '命令错误'));
+          refresh();
+        });
+      });
+    })(algoButtons[_ai]);
+  }
+
   function renderZones(d){
     var zones = d.zones || [];
     var html = '';
@@ -549,9 +682,29 @@
     $('zoneCount').textContent = '(' + zones.length + ')';
   }
 
+  function renderAlgo(){
+    var bs = $('algoSeg').getElementsByTagName('button');
+    for (var i = 0; i < bs.length; i++) {
+      bs[i].classList.toggle('active', bs[i].getAttribute('data-algo') === algo);
+    }
+  }
+
   function render(d){
     if (!d) return;
     lastData = d;
+
+    algo = (d.algo === 'legacy') ? 'legacy' : 'pid';
+    margin = Number(d.margin);
+    if (!isFinite(margin) || margin < 1) margin = 2;
+    targetC = Number(d.target);
+    if (!isFinite(targetC)) targetC = Number(d.wall) || 95;
+    if (!unlockBusy) {
+      unlocked = (Number(d.unlock) === 1);
+      var _us = $('unlockSwitch');
+      if (_us) _us.checked = unlocked;
+    }
+    $('unlockWarn').classList.toggle('show', unlocked);
+    renderAlgo();
 
     var mn = Number(d.wall_min);
     var mx = Number(d.wall_max);
@@ -575,6 +728,8 @@
       msg = '守护进程未运行：请确认模块已启用并重启；当前仅系统默认温控生效。';
     } else if (!d.watchdog) {
       msg = '看门狗未运行：守护异常退出后不会自动重启，建议重启。';
+    } else if (unlocked) {
+      msg = '最大频率已解锁：本模块的温控墙已暂停；注意发热，关闭开关即可恢复。';
     }
     var warn = $('warnBar');
     warn.textContent = msg;
@@ -588,7 +743,9 @@
     $('primeMax').textContent = '上限 ' + fmtFreq(pf.max);
 
     var sysNote = '';
-    if (sensor && Number(d.cool) === 1) {
+    if (unlocked) {
+      sysNote = '已解锁：本模块请求最高频率；系统 cooling / msm_performance 仍会独立限频。';
+    } else if (sensor && Number(d.cool) === 1) {
       sysNote = '系统 cpufreq cooling 正在限频，本模块会遵守更低上限，不会把它抬回去。';
     }
     $('sysNote').textContent = sysNote;
