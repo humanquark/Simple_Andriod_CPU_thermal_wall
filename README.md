@@ -3,8 +3,8 @@
 开发者：Deepseek V4.1Flash, humanquark
 许可证：GPL-3.0（见 `LICENSE`）
 
-通过用户态读取 CPU 结温、写入各集群 `scaling_max_freq` 来控制温度。模块 id 仍为
-`thermal_wall_95`，可直接从旧版覆盖升级。不修改内核 trip、冷却设备、governor、
+通过用户态读取 CPU 结温、写入各集群 `scaling_max_freq` 来控制温度。模块 id 为
+`thermal_wall_95`，支持从旧版本覆盖升级。不修改内核 trip、冷却设备、governor、
 `scaling_min_freq` 或 vendor 文件。
 
 ## 功能
@@ -59,19 +59,15 @@
 - `perfservice` 抬高 `scaling_min_freq` 时，max 会被内核夹到 min；本模块不会把
   夹取后的值写回。
 - 模块不触碰系统 105℃ 安全墙。
-- 第三方调校程序如果直接写同一个 `scaling_max_freq` 节点，会与本模块争用。此前
-  发现 10 个 `cpu-*` 温区 trip0 被改为 92℃/hyst55（不是本模块写入）；建议只保留
+- 第三方调校程序如果直接写同一个 `scaling_max_freq` 节点，会与本模块争用；建议只保留
   一个温控/调校类模块。
-- `thermal_restore_16` 会覆盖 vendor 文件并导致卡第二屏，已废弃；请卸载，Download
-  里的旧 zip 不要安装。`uperf`/`encore` 也建议只保留一个。
+- 不建议同时使用会覆盖同一频率节点的其他性能模块。
 
 ## 安装与升级
 
-1. 从旧版本直接覆盖安装 0.4.5（模块 id 未变），然后重启。
+1. 从旧版本直接覆盖安装并重启。
 2. 打开 KernelSU/SukiSU 管理器中的 WebUI。
-3. 确认顶部状态和集群卡片；需要时运行烤机自检。
-4. 首次启动会把旧 `unlock` 转为 `boost`，并把旧默认 `MARGIN_C=2` 迁移为 1
-   （仅迁移一次，之后不再自动修改）。
+3. 可在 WebUI 中查看状态、调整设置和运行烤机自检。
 
 ## 文件
 
@@ -83,7 +79,7 @@
 | `unlock` | 兼容旧版，启动时迁移为 `boost` |
 | `wall_off` | 存在即本模块温控墙关闭 |
 | `ceilings` | `SILVER_CEIL`/`PRIME_CEIL`，更多集群用 `CLUSTER2_CEIL`… |
-| `device.info` | SoC 和机型 |
+| `device.info` | SoC 和机型信息 |
 | `zones.list`、`zones.kind` | CPU 温区缓存 |
 | `state.json` | 最近一次状态快照 |
 | `daemon.log`、`test.log` | 守护/看门狗日志、烤机日志 |
@@ -95,27 +91,11 @@
 `mtktscpu*` 等发现 CPU 温区；没有 CPU 专区时会尝试 `cpuss/soc/apc` 回退，并在
 诊断中标记 `sensor_kind=fallback`。WebUI、烤机、卸载都按发现的集群工作。
 
-真机验证目前仅覆盖 Ace 6 / SM8750；其他欧加真机型需要根据诊断补充发现规则。
-
-## 验证记录
-
-- 所有 shell 脚本通过 `/system/bin/sh -n`，WebUI 内联脚本通过 `node --check`。
-- mksh R59 假 sysfs 验证了 1/2/3 集群发现、关闭墙、重新开启、高性能模式、旧配置
-  迁移和卸载恢复。
-- WebUI 通过 jsdom 模拟 KernelSU 桥验证顶部“已释放 → 已关闭 → 重新开启”。
-- 烤机自检在假 sysfs 下控制响应 110ms、停载后回墙约 1.5s，结果 `warn`，不触发
-  温度自动停载。
-- 0.4.5 尚未在真机安装；当前设备仍运行旧版，真实 WebView 和持续满载温升需安装后
-  确认。
+目前仅确认一加 Ace 6（SM8750）可用；其他机型的温区和集群命名可能不同。
 
 ## GitHub
 
-远程：`origin https://github.com/humanquark/Simple_Andriod_CPU_thermal_wall.git`
-本地 `main` 跟踪 `origin/main`。标签按 0.x 方案：
-`v0.4.1`、`v0.4.2`、`v0.4.5`。
-
-更新后运行 `./push-github.sh` 会推送 `main` 和所有标签。脚本不在仓库内，token 在
-`/root/workspace/.github-token`（`chmod 600`）。
+https://github.com/humanquark/Simple_Andriod_CPU_thermal_wall
 
 ## 卸载
 
