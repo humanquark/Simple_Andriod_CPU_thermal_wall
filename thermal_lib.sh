@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# thermal_lib.sh v0.5.0-pre — daemon / ctl / self-test 共用的硬件发现代码
+# thermal_lib.sh v0.5.0-pre2 — daemon / ctl / self-test 共用的硬件发现代码
 #
 # 目标：不再写死 cpu0/cpu6 与两簇。按内核实际暴露的 cpufreq policy 发现
 # 1..4 个 CPU 集群（欧加真常见 2/3/4 簇），按实际 thermal_zone 类型发现
@@ -332,4 +332,31 @@ tw_read_cpu_temp() {
     OUT_MC=$_best
     OUT_C=$(( _best / 1000 ))
     return 0
+}
+
+# 读取所有已发现 CPU 温区的最低 trip 温度（整数℃）到 OUT_TRIP_C。
+# 这代表内核/系统自己开始参与降频的最早阈值；没有 trip 时 OUT_TRIP_C=0。
+tw_read_kernel_trip_c() {
+    local _f _z _tf _v _best="" _c
+    OUT_TRIP_C=0
+    for _f in $CPU_ZONES; do
+        _z=${_f%/temp}
+        for _tf in "$_z"/trip_point_*_temp; do
+            [ -f "$_tf" ] || continue
+            _v=""
+            IFS= read -r _v < "$_tf" 2>/dev/null
+            tw_to_mc "$_v" || continue
+            _c=$(( OUT_MC / 1000 ))
+            [ "$_c" -gt 0 ] || continue
+            [ "$_c" -le 200 ] || continue
+            if [ -z "$_best" ] || [ "$_c" -lt "$_best" ]; then
+                _best=$_c
+            fi
+        done
+    done
+    if [ -n "$_best" ]; then
+        OUT_TRIP_C=$_best
+        return 0
+    fi
+    return 1
 }

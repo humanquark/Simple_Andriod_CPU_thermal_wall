@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# thermal_test.sh v0.5.0-pre — 内置简易烤机自检
+# thermal_test.sh v0.5.0-pre2 — 内置简易烤机自检
 # 由 WebUI 的 test-start 在后台启动；短时满载，测量：
 #   - 是否越过用户温度墙
 #   - 越墙后多久把有效 max 压到最低（控制响应，目标 500ms）
@@ -30,8 +30,13 @@ RESULT="$DIR/test.json"
 LOADPIDS="$DIR/test_load.pid"
 LOG="$DIR/test.log"
 LOAD_MARK="thermal_wall_stress"
+TEST_BOOST_FILE="$DIR/test_boost"
+TEST_WALL_FILE="$DIR/test_wall"
 
 SAMPLE_SLEEP=0.1
+SAMPLE_EVERY_MS=200
+BOOST_WAIT_MS=1500
+BOOST_LOW_PCT=90
 HEAT_TIMEOUT_MS=15000
 HOLD_MS=2500
 RECOVER_AFTER_STOP_MS=5000
@@ -68,6 +73,15 @@ T_MC=0
 MAX_JSON=""
 ALL_READ=0
 ALL_MIN=0
+BOOST_OK=0
+BOOST_CHECKED=0
+WALL_REDUCED=0
+FREQ_CUR=0
+TRIP_C=0
+LOAD_ON=0
+S_JSON=""
+LAST_SAMPLE_MS=-1
+SAMPLE_COUNT=0
 
 is_uint() {
     case "$1" in
@@ -183,7 +197,7 @@ read_u() {
 # 读取所有集群的 scaling_max/min：MAX_JSON 用于 test.status，
 # ALL_MIN 只有全部集群都读成功且 max<=min 时才为 1。
 read_cluster_snapshot() {
-    local i node mx mn mj="" allmin=1
+    local i node mx mn cur mj="" allmin=1 maxcur=0
     i=0
     while [ "$i" -lt "$CL_COUNT" ]; do
         eval "node=\$CL_NODE_$i"
@@ -197,16 +211,52 @@ read_cluster_snapshot() {
         fi
         [ "$mx" -gt "$mn" ] && allmin=0
         mj="${mj:+$mj,}$mx"
+        cur=""
+        IFS= read -r cur < "$node/scaling_cur_freq" 2>/dev/null
+        if is_uint "$cur" && [ "$cur" -gt "$maxcur" ]; then maxcur=$cur; fi
         i=$(( i + 1 ))
     done
     MAX_JSON=$mj
+    FREQ_CUR=$maxcur
     ALL_READ=1
     ALL_MIN=$allmin
     return 0
 }
 
+# 检查测试提速是否真正生效：所有集群有效 max 至少达到硬件最高值的 90%。
+boost_effective() {
+    local i node mx abs
+    i=0
+    while [ "$i" -lt "$CL_COUNT" ]; do
+        eval "node=\$CL_NODE_$i"
+        eval "abs=\$CL_MAX_$i"
+        mx=""
+        IFS= read -r mx < "$node/scaling_max_freq" 2>/dev/null
+        is_uint "$mx" || return 1
+        is_uint "$abs" || return 1
+        [ "$abs" -gt 0 ] || return 1
+        [ $(( mx * 100 )) -ge $(( abs * BOOST_LOW_PCT )) ] || return 1
+        i=$(( i + 1 ))
+    done
+    return 0
+}
+
+update_kernel_trip() {
+    TRIP_C=0
+    tw_read_kernel_trip_c 2>/dev/null && TRIP_C=$OUT_TRIP_C
+}
+
+append_sample() {
+    [ "$SAMPLE_COUNT" -ge 240 ] && return 0
+    local pt="[$ELAPSED_MS,$(( T_MC / 1000 )),$FREQ_CUR,$WALL_C,$TRIP_C,$LOAD_ON]"
+    if [ -z "$S_JSON" ]; then S_JSON=$pt; else S_JSON="$S_JSON,$pt"; fi
+    SAMPLE_COUNT=$(( SAMPLE_COUNT + 1 ))
+    LAST_SAMPLE_MS=$ELAPSED_MS
+}
+
 stop_load() {
     local p
+    LOAD_ON=0
     if [ -f "$LOADPIDS" ]; then
         while IFS= read -r p; do
             if is_uint "$p" && kill -0 "$p" 2>/dev/null; then kill "$p" 2>/dev/null; fi
@@ -229,12 +279,13 @@ cleanup() {
         [ "$p" = "$$" ] && rm -f "$TPID" 2>/dev/null
     fi
     rm -f "$LOADPIDS" 2>/dev/null
+    rm -f "$TEST_BOOST_FILE" "$TEST_WALL_FILE" 2>/dev/null
 }
 
 write_status() {
-    printf '{"running":true,"phase":"%s","elapsed_ms":%s,"temp_c":%s,"peak_c":%s,"wall":%s,"max":[%s],"crossed":%s,"control_ms":%s,"recover_ms":%s}\n' \
-        "$PHASE" "$ELAPSED_MS" "$(( T_MC / 1000 ))" "$PEAK_C" "$WALL_C" "$MAX_JSON" \
-        "$CROSSED" "$CONTROL_MS" "$RECOVER_MS" > "$STATUS.tmp" 2>/dev/null && \
+    printf '{"running":true,"phase":"%s","elapsed_ms":%s,"temp_c":%s,"peak_c":%s,"wall":%s,"target":%s,"algo":"%s","max":[%s],"crossed":%s,"control_ms":%s,"recover_ms":%s,"boost_ok":%s,"wall_reduced":%s,"kernel_trip_c":%s,"samples":[%s]}\n' \
+        "$PHASE" "$ELAPSED_MS" "$(( T_MC / 1000 ))" "$PEAK_C" "$WALL_C" "$TARGET_C" "$ALGO" "$MAX_JSON" \
+        "$CROSSED" "$CONTROL_MS" "$RECOVER_MS" "$BOOST_OK" "$WALL_REDUCED" "$TRIP_C" "$S_JSON" > "$STATUS.tmp" 2>/dev/null && \
         mv -f "$STATUS.tmp" "$STATUS" 2>/dev/null
 }
 
@@ -242,10 +293,11 @@ write_result() {
     local epoch=""
     epoch=$(date +%s 2>/dev/null)
     case "$epoch" in ''|*[!0-9]*) epoch=0 ;; esac
-    printf '{"running":false,"ts":%s,"verdict":"%s","reason":"%s","advice":"%s","wall":%s,"target":%s,"margin":%s,"algo":"%s","start_c":%s,"peak_c":%s,"crossed":%s,"control_ms":%s,"recover_ms":%s,"recover_after_stop_ms":%s,"stop_ms":%s,"elapsed_ms":%s,"daemon":%s,"already_min":%s,"safety_abort":%s,"cores":%s}\n' \
+    printf '{"running":false,"ts":%s,"verdict":"%s","reason":"%s","advice":"%s","wall":%s,"target":%s,"margin":%s,"algo":"%s","start_c":%s,"peak_c":%s,"crossed":%s,"control_ms":%s,"recover_ms":%s,"recover_after_stop_ms":%s,"stop_ms":%s,"elapsed_ms":%s,"daemon":%s,"already_min":%s,"safety_abort":%s,"cores":%s,"boost_ok":%s,"wall_reduced":%s,"kernel_trip_c":%s,"samples":[%s]}\n' \
         "$epoch" "$VERDICT" "$REASON" "$ADVICE" "$WALL_C" "$TARGET_C" "$MARGIN_C" "$ALGO" \
         "$START_C" "$PEAK_C" "$CROSSED" "$CONTROL_MS" "$RECOVER_MS" "$RECOVER_STOP_MS" "$STOP_MS" \
-        "$ELAPSED_MS" "$DAEMON_OK" "$ALREADY_MIN" "$SAFETY_ABORT" "$CORES" > "$RESULT.tmp" 2>/dev/null && \
+        "$ELAPSED_MS" "$DAEMON_OK" "$ALREADY_MIN" "$SAFETY_ABORT" "$CORES" \
+        "$BOOST_OK" "$WALL_REDUCED" "$TRIP_C" "$S_JSON" > "$RESULT.tmp" 2>/dev/null && \
         mv -f "$RESULT.tmp" "$RESULT" 2>/dev/null
 }
 
@@ -262,10 +314,12 @@ early_error() {
 mkdir -p "$DIR" 2>/dev/null
 trap 'cleanup' EXIT
 trap 'exit 0' TERM INT HUP
+echo $$ > "$TPID" 2>/dev/null
 
 # 清理上一轮残留
 pkill -f "$LOAD_MARK" 2>/dev/null
-rm -f "$LOADPIDS" "$STATUS" "$STATUS.tmp" "$RESULT" "$RESULT.tmp" 2>/dev/null
+rm -f "$LOADPIDS" "$STATUS" "$STATUS.tmp" "$RESULT" "$RESULT.tmp" \
+      "$TEST_BOOST_FILE" "$TEST_WALL_FILE" 2>/dev/null
 
 read_cfg
 read_algo
@@ -304,7 +358,51 @@ else
 fi
 DAEMON_OK=1
 
-echo "test started: wall=$WALL_C target=$TARGET_C algo=$ALGO start=${START_C}C" >> "$LOG"
+# 自检期间临时打开测试加速（不是用户的高性能模式开关），优先把 max 拉到硬件上限。
+# 如果多次写回后仍有集群明显低于上限，说明系统锁频/独立 QoS 在压频，无法把温度推到墙；
+# 此时把测试墙临时降到 70℃，至少能观察模块温控墙的降频响应。
+BOOST_CHECKED=1
+: > "$TEST_BOOST_FILE" 2>/dev/null
+: > "$DIR/wake" 2>/dev/null
+PHASE="preparing"
+ELAPSED_MS=0
+write_status
+_waited=0
+while [ "$_waited" -lt "$BOOST_WAIT_MS" ]; do
+    sleep 0.2
+    _waited=$(( _waited + 200 ))
+done
+if boost_effective; then
+    BOOST_OK=1
+    echo "test boost check: effective max reaches >=${BOOST_LOW_PCT}% for all clusters" >> "$LOG"
+else
+    # 如果当前温度已经来到 PID 目标附近，低 max 可能是本模块在主动限频，
+    # 不能据此判定为系统锁频；不用降低测试墙。
+    read_temp_max
+    T_MC=$OUT_TMC
+    # PID 在目标下 1℃ 开始回落；旧版线性算法在 RELEASE_C 以下才满频。
+    if [ "$ALGO" = "legacy" ]; then
+        _knee_mc=$(( RELEASE_C * 1000 ))
+    else
+        _knee_mc=$(( (TARGET_C - 1) * 1000 ))
+    fi
+    if [ "$T_MC" -ge "$_knee_mc" ]; then
+        BOOST_OK=1
+        echo "test boost check: temperature near controller knee; max lowering is module control, skip wall fallback" >> "$LOG"
+    else
+        BOOST_OK=0
+        WALL_REDUCED=1
+        printf '70\n' > "$TEST_WALL_FILE" 2>/dev/null
+        : > "$DIR/wake" 2>/dev/null
+        WALL_C=70
+        read_algo
+        WALL_MC=$(( WALL_C * 1000 ))
+        echo "test boost check: system limited max frequencies; TEST WALL lowered to 70C" >> "$LOG"
+        sleep 0.4
+    fi
+fi
+
+echo "test started: wall=$WALL_C target=$TARGET_C algo=$ALGO start=${START_C}C boost_ok=$BOOST_OK wall_reduced=$WALL_REDUCED" >> "$LOG"
 PHASE="heating"
 T_START=0
 uptime_ms
@@ -329,12 +427,22 @@ done
 if [ ! -s "$LOADPIDS" ]; then
     early_error "无法启动烤机负载进程" "请重启设备后再试；把本报告发给开发者。"
 fi
+LOAD_ON=1
+ELAPSED_MS=0
+read_cluster_snapshot >/dev/null 2>&1
+update_kernel_trip
+append_sample
 
 while :; do
     uptime_ms
     NOW=$OUT_MS
     ms_diff "$NOW" "$T_START"
     ELAPSED_MS=$OUT_D
+
+    read_cfg
+    if [ "$WALL_REDUCED" = 1 ]; then WALL_C=70; fi
+    read_algo
+    WALL_MC=$(( WALL_C * 1000 ))
 
     if ! read_temp_max; then
         READ_FAIL=1
@@ -352,6 +460,10 @@ while :; do
 
     _ok=0
     if read_cluster_snapshot; then _ok=1; fi
+    update_kernel_trip
+    if [ $(( ELAPSED_MS - LAST_SAMPLE_MS )) -ge "$SAMPLE_EVERY_MS" ]; then
+        append_sample
+    fi
 
     if [ "$CROSSED" = 0 ] && [ "$T_MC" -ge "$WALL_MC" ]; then
         CROSSED=1
@@ -479,6 +591,10 @@ if [ "$DAEMON_OK" = 0 ]; then
     VERDICT="fail"
     REASON="测试期间守护进程退出"
     ADVICE="请重启模块/检查 daemon.log；把本报告和 WebUI 诊断数据发给开发者。"
+fi
+
+if [ "$WALL_REDUCED" = 1 ]; then
+    REASON="系统锁频使自动提速无效，测试墙已临时降到70℃；${REASON}"
 fi
 
 echo "verdict=$VERDICT reason=$REASON" >> "$LOG"

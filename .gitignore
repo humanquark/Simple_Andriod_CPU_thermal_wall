@@ -17,6 +17,8 @@ wake
 test.json
 test.status
 test.pid
+test_boost
+test_wall
 test_load.pid
 test.log
 *.tmp

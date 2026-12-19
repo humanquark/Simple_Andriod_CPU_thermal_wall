@@ -1,8 +1,9 @@
 #!/system/bin/sh
-# 用户态 CPU 温控墙 ctl v0.5.0-pre — WebUI 调用的查询/设置脚本
+# 用户态 CPU 温控墙 ctl v0.5.0-pre2 — WebUI 调用的查询/设置脚本
 # 用法:
 #   status | set <wall> | set-algo <pid|legacy> | set-boost <on|off>
-#   set-interval <ms> | set-strength <0..100>
+#   set-interval <ms> | set-pid <target|kp|ki|kd|floor|strength|time> <value>
+#   set-strength <0..100>（兼容别名） | reset-pid
 #   set-wall <on|off> | set-unlock <on|off>（兼容别名，控制 boost）
 #   test-start | test-status | test-stop | components | log
 
@@ -38,6 +39,8 @@ DEVICE_INFO="$DIR/device.info"
 ZONES_FILE="$DIR/zones.list"
 ZONE_KIND_FILE="$DIR/zones.kind"
 WAKE_FILE="$DIR/wake"
+TEST_BOOST_FILE="$DIR/test_boost"
+TEST_WALL_FILE="$DIR/test_wall"
 
 . "$DIR/thermal_lib.sh"
 
@@ -45,9 +48,14 @@ MIN_WALL=70
 MAX_WALL=105
 DEFAULT_MARGIN_C=1
 DEFAULT_STRENGTH=50
+DEFAULT_TIME_MS=0
+DEFAULT_KP=120
+DEFAULT_KI=60
+DEFAULT_KD=60
+DEFAULT_FLOOR=600
 DEFAULT_INTERVAL_MS=1000
-MIN_INTERVAL_MS=100
-MAX_INTERVAL_MS=10000
+MIN_INTERVAL_MS=50
+MAX_INTERVAL_MS=2000
 
 WALL_C=95
 RELEASE_C=85
@@ -55,9 +63,16 @@ INTERVAL=1
 INTERVAL_MS=$DEFAULT_INTERVAL_MS
 MARGIN_C=$DEFAULT_MARGIN_C
 STRENGTH=$DEFAULT_STRENGTH
+TIME_MS=$DEFAULT_TIME_MS
+KP=$DEFAULT_KP
+KI=$DEFAULT_KI
+KD=$DEFAULT_KD
+FLOOR=$DEFAULT_FLOOR
 ALGO="pid"
 BOOST=0
 WALL_OFF=0
+TEST_BOOST=0
+TEST_WALL=0
 VER="unknown"
 DEV_SOC="unknown"
 DEV_MODEL="unknown"
@@ -108,6 +123,7 @@ to_c() {
 
 load_cfg() {
     local w=95 r=85 i=1 m=$DEFAULT_MARGIN_C k v ms="" s=$DEFAULT_STRENGTH
+    local tm=$DEFAULT_TIME_MS kp=$DEFAULT_KP ki=$DEFAULT_KI kd=$DEFAULT_KD fl=$DEFAULT_FLOOR
     if [ -f "$CFG" ]; then
         while IFS='=' read -r k v; do
             case "$k" in
@@ -117,6 +133,11 @@ load_cfg() {
                 INTERVAL_MS) if is_uint "$v"; then norm_num "$v"; ms=$OUT_NUM; fi ;;
                 MARGIN_C)  if is_uint "$v"; then norm_num "$v"; m=$OUT_NUM; fi ;;
                 STRENGTH)  if is_uint "$v"; then norm_num "$v"; s=$OUT_NUM; fi ;;
+                TIME_MS)   if is_uint "$v"; then norm_num "$v"; tm=$OUT_NUM; fi ;;
+                KP)        if is_uint "$v"; then norm_num "$v"; kp=$OUT_NUM; fi ;;
+                KI)        if is_uint "$v"; then norm_num "$v"; ki=$OUT_NUM; fi ;;
+                KD)        if is_uint "$v"; then norm_num "$v"; kd=$OUT_NUM; fi ;;
+                FLOOR)     if is_uint "$v"; then norm_num "$v"; fl=$OUT_NUM; fi ;;
             esac
         done < "$CFG"
     fi
@@ -138,6 +159,16 @@ load_cfg() {
     [ "$m" -gt 10 ] && m=10
     [ "$s" -lt 0 ] && s=0
     [ "$s" -gt 100 ] && s=100
+    [ "$tm" -lt 0 ] && tm=0
+    [ "$tm" -gt 2000 ] && tm=2000
+    [ "$kp" -lt 0 ] && kp=0
+    [ "$kp" -gt 300 ] && kp=300
+    [ "$ki" -lt 0 ] && ki=0
+    [ "$ki" -gt 200 ] && ki=200
+    [ "$kd" -lt 0 ] && kd=0
+    [ "$kd" -gt 200 ] && kd=200
+    [ "$fl" -lt 0 ] && fl=0
+    [ "$fl" -gt 1000 ] && fl=1000
     WALL_C=$w
     RELEASE_C=$r
     INTERVAL=$(( (ms + 999) / 1000 ))
@@ -145,11 +176,16 @@ load_cfg() {
     INTERVAL_MS=$ms
     MARGIN_C=$m
     STRENGTH=$s
+    TIME_MS=$tm
+    KP=$kp
+    KI=$ki
+    KD=$kd
+    FLOOR=$fl
 }
 
 write_cfg() {
-    if printf 'WALL_C=%s\nRELEASE_C=%s\nINTERVAL=%s\nINTERVAL_MS=%s\nMARGIN_C=%s\nSTRENGTH=%s\n' \
-        "$WALL_C" "$RELEASE_C" "$INTERVAL" "$INTERVAL_MS" "$MARGIN_C" "$STRENGTH" > "$CFG.tmp" 2>/dev/null && \
+    if printf 'WALL_C=%s\nRELEASE_C=%s\nINTERVAL=%s\nINTERVAL_MS=%s\nMARGIN_C=%s\nSTRENGTH=%s\nTIME_MS=%s\nKP=%s\nKI=%s\nKD=%s\nFLOOR=%s\n' \
+        "$WALL_C" "$RELEASE_C" "$INTERVAL" "$INTERVAL_MS" "$MARGIN_C" "$STRENGTH" "$TIME_MS" "$KP" "$KI" "$KD" "$FLOOR" > "$CFG.tmp" 2>/dev/null && \
         mv -f "$CFG.tmp" "$CFG" 2>/dev/null; then
         : > "$WAKE_FILE" 2>/dev/null
         return 0
@@ -205,6 +241,17 @@ read_markers() {
     if [ -e "$BOOST_FILE" ] || [ -e "$LEGACY_UNLOCK_FILE" ]; then BOOST=1; fi
     WALL_OFF=0
     if [ -e "$WALL_OFF_FILE" ]; then WALL_OFF=1; fi
+    TEST_BOOST=0
+    if [ -e "$TEST_BOOST_FILE" ]; then TEST_BOOST=1; fi
+    TEST_WALL=0
+    if [ -e "$TEST_WALL_FILE" ]; then
+        local _tw=""
+        IFS= read -r _tw < "$TEST_WALL_FILE" 2>/dev/null
+        if is_uint "$_tw"; then
+            norm_num "$_tw"; _tw=$OUT_NUM
+            if [ "$_tw" -ge "$MIN_WALL" ] && [ "$_tw" -le "$MAX_WALL" ]; then TEST_WALL=$_tw; fi
+        fi
+    fi
 }
 
 target_temp() {
@@ -336,12 +383,23 @@ status)
     done
 
     state="unknown"
+    _eff_wall=$WALL_C
+    _eff_boost=$BOOST
+    if [ "$TEST_WALL" -gt 0 ]; then _eff_wall=$TEST_WALL; fi
+    if [ "$TEST_BOOST" = 1 ]; then _eff_boost=1; fi
+    _eff_release=$RELEASE_C
+    if [ "$_eff_release" -ge "$_eff_wall" ]; then
+        _eff_release=$(( _eff_wall - 10 ))
+        [ "$_eff_release" -lt 40 ] && _eff_release=40
+    fi
+    _eff_target=$_eff_wall
+    if [ "$ALGO" = "pid" ]; then _eff_target=$(( _eff_wall - MARGIN_C )); fi
     if [ "$WALL_OFF" = 1 ]; then
         state="off"
     elif [ "$_valid" = 1 ]; then
-        if [ "$tc" -ge "$WALL_C" ]; then
+        if [ "$tc" -ge "$_eff_wall" ]; then
             state="throttling"
-        elif [ "$tc" -gt "$RELEASE_C" ]; then
+        elif [ "$tc" -gt "$_eff_release" ]; then
             state="moderate"
         else
             state="released"
@@ -357,6 +415,8 @@ status)
 
     cool=0
     cooling_limited && cool=1
+    kernel_trip=0
+    tw_read_kernel_trip_c 2>/dev/null && kernel_trip=$OUT_TRIP_C
 
     cjson=""
     ci=0
@@ -366,7 +426,7 @@ status)
         eval "_node=\$CL_NODE_$ci"
         eval "_absmax=\$CL_MAX_$ci"
         eval "_cceil=\$CL_CEIL_$ci"
-        if [ "$BOOST" = 1 ]; then _eff=$_absmax; else _eff=$_cceil; fi
+        if [ "$_eff_boost" = 1 ]; then _eff=$_absmax; else _eff=$_cceil; fi
         s_cur=""; s_max=""; s_min=""; s_gov=""
         IFS= read -r s_cur < "$_node/scaling_cur_freq" 2>/dev/null
         IFS= read -r s_max < "$_node/scaling_max_freq" 2>/dev/null
@@ -382,8 +442,8 @@ status)
         ci=$(( ci + 1 ))
     done
 
-    printf '{"ts":%s,"version":"%s","wall":%s,"wall_min":%s,"wall_max":%s,"release":%s,"interval":%s,"interval_ms":%s,"strength":%s,"algo":"%s","margin":%s,"target":%s,"boost":%s,"wall_off":%s,"daemon":%s,"watchdog":%s,"sensor":%s,"sensor_kind":"%s","cool":%s,"cpu_temp":%s,"state":"%s","device":{"soc":"%s","model":"%s"},"clusters":[%s],"zones":[%s]}\n' \
-        "$now" "$VER" "$WALL_C" "$MIN_WALL" "$MAX_WALL" "$RELEASE_C" "$INTERVAL" "$INTERVAL_MS" "$STRENGTH" "$ALGO" "$MARGIN_C" "$TARGET_C" "$BOOST" "$WALL_OFF" "$daemon" "$wd" "$_valid" "$CPU_ZONE_KIND" "$cool" "$tc" "$state" "$DEV_SOC" "$DEV_MODEL" "$cjson" "$zjson"
+    printf '{"ts":%s,"version":"%s","wall":%s,"wall_min":%s,"wall_max":%s,"release":%s,"interval":%s,"interval_ms":%s,"strength":%s,"time_ms":%s,"kp":%s,"ki":%s,"kd":%s,"floor":%s,"algo":"%s","margin":%s,"target":%s,"test_boost":%s,"test_wall":%s,"effective_wall":%s,"effective_target":%s,"boost":%s,"wall_off":%s,"daemon":%s,"watchdog":%s,"sensor":%s,"sensor_kind":"%s","cool":%s,"cpu_temp":%s,"kernel_trip_c":%s,"state":"%s","device":{"soc":"%s","model":"%s"},"clusters":[%s],"zones":[%s]}\n' \
+        "$now" "$VER" "$WALL_C" "$MIN_WALL" "$MAX_WALL" "$RELEASE_C" "$INTERVAL" "$INTERVAL_MS" "$STRENGTH" "$TIME_MS" "$KP" "$KI" "$KD" "$FLOOR" "$ALGO" "$MARGIN_C" "$TARGET_C" "$TEST_BOOST" "$TEST_WALL" "$_eff_wall" "$_eff_target" "$BOOST" "$WALL_OFF" "$daemon" "$wd" "$_valid" "$CPU_ZONE_KIND" "$cool" "$tc" "$kernel_trip" "$state" "$DEV_SOC" "$DEV_MODEL" "$cjson" "$zjson"
     ;;
 
 set)
@@ -445,6 +505,78 @@ set-strength)
     STRENGTH=$st
     if write_cfg; then
         printf '{"ok":true,"strength":%s}\n' "$st"
+    else
+        echo '{"ok":false,"err":"write_failed"}'
+    fi
+    ;;
+
+set-pid)
+    key=$2
+    val=$3
+    if ! is_uint "$val"; then
+        echo '{"ok":false,"err":"bad_pid_value"}'
+        exit 0
+    fi
+    norm_num "$val"
+    val=$OUT_NUM
+    case "$key" in
+        target)
+            _tmin=$(( WALL_C - 10 ))
+            _tmax=$(( WALL_C - 1 ))
+            if [ "$val" -lt "$_tmin" ] || [ "$val" -gt "$_tmax" ]; then
+                printf '{"ok":false,"err":"out_of_range","min":%s,"max":%s}\n' "$_tmin" "$_tmax"
+                exit 0
+            fi
+            MARGIN_C=$(( WALL_C - val ))
+            ;;
+        kp)
+            if [ "$val" -gt 300 ]; then echo '{"ok":false,"err":"out_of_range","min":0,"max":300}'; exit 0; fi
+            KP=$val
+            ;;
+        ki)
+            if [ "$val" -gt 200 ]; then echo '{"ok":false,"err":"out_of_range","min":0,"max":200}'; exit 0; fi
+            KI=$val
+            ;;
+        kd)
+            if [ "$val" -gt 200 ]; then echo '{"ok":false,"err":"out_of_range","min":0,"max":200}'; exit 0; fi
+            KD=$val
+            ;;
+        floor)
+            if [ "$val" -gt 1000 ]; then echo '{"ok":false,"err":"out_of_range","min":0,"max":1000}'; exit 0; fi
+            FLOOR=$val
+            ;;
+        strength)
+            if [ "$val" -gt 100 ]; then echo '{"ok":false,"err":"out_of_range","min":0,"max":100}'; exit 0; fi
+            STRENGTH=$val
+            ;;
+        time)
+            if [ "$val" -gt 2000 ]; then echo '{"ok":false,"err":"out_of_range","min":0,"max":2000}'; exit 0; fi
+            TIME_MS=$val
+            ;;
+        *)
+            echo '{"ok":false,"err":"bad_pid_key"}'
+            exit 0
+            ;;
+    esac
+    if write_cfg; then
+        printf '{"ok":true,"target":%s,"margin":%s,"kp":%s,"ki":%s,"kd":%s,"floor":%s,"strength":%s,"time_ms":%s}\n' \
+            "$(( WALL_C - MARGIN_C ))" "$MARGIN_C" "$KP" "$KI" "$KD" "$FLOOR" "$STRENGTH" "$TIME_MS"
+    else
+        echo '{"ok":false,"err":"write_failed"}'
+    fi
+    ;;
+
+reset-pid)
+    MARGIN_C=$DEFAULT_MARGIN_C
+    KP=$DEFAULT_KP
+    KI=$DEFAULT_KI
+    KD=$DEFAULT_KD
+    FLOOR=$DEFAULT_FLOOR
+    STRENGTH=$DEFAULT_STRENGTH
+    TIME_MS=$DEFAULT_TIME_MS
+    if write_cfg; then
+        printf '{"ok":true,"target":%s,"margin":%s,"kp":%s,"ki":%s,"kd":%s,"floor":%s,"strength":%s,"time_ms":%s}\n' \
+            "$(( WALL_C - MARGIN_C ))" "$MARGIN_C" "$KP" "$KI" "$KD" "$FLOOR" "$STRENGTH" "$TIME_MS"
     else
         echo '{"ok":false,"err":"write_failed"}'
     fi
@@ -542,7 +674,8 @@ test-start)
         echo '{"ok":false,"err":"no_test_script"}'
         exit 0
     fi
-    rm -f "$TEST_RESULT" "$TEST_RESULT.tmp" "$TEST_STATUS" "$TEST_STATUS.tmp" "$TEST_LOAD" "$TEST_PID" 2>/dev/null
+    rm -f "$TEST_RESULT" "$TEST_RESULT.tmp" "$TEST_STATUS" "$TEST_STATUS.tmp" "$TEST_LOAD" "$TEST_PID" \
+          "$TEST_BOOST_FILE" "$TEST_WALL_FILE" 2>/dev/null
     if command -v nohup >/dev/null 2>&1; then
         nohup sh "$TEST_SCRIPT" >> "$TEST_LOG" 2>&1 &
     else
@@ -573,7 +706,7 @@ test-stop)
             if is_uint "$_lp" && kill -0 "$_lp" 2>/dev/null; then kill -9 "$_lp" 2>/dev/null; fi
         done < "$TEST_LOAD"
     fi
-    rm -f "$TEST_LOAD" "$TEST_PID" "$TEST_STATUS" "$TEST_STATUS.tmp" 2>/dev/null
+    rm -f "$TEST_LOAD" "$TEST_PID" "$TEST_STATUS" "$TEST_STATUS.tmp" "$TEST_BOOST_FILE" "$TEST_WALL_FILE" 2>/dev/null
     if [ "$was" = 1 ] && [ ! -s "$TEST_RESULT" ]; then
         _epoch=$(date +%s 2>/dev/null)
         case "$_epoch" in ''|*[!0-9]*) _epoch=0 ;; esac
@@ -602,7 +735,7 @@ test-status)
 
 components)
     echo "=== 用户态 CPU 温控墙 v$VER ==="
-    echo "wall=$WALL_C release=$RELEASE_C margin=$MARGIN_C target=$TARGET_C strength=$STRENGTH algo=$ALGO boost=$BOOST wall_off=$WALL_OFF interval_ms=$INTERVAL_MS"
+    echo "wall=$WALL_C release=$RELEASE_C margin=$MARGIN_C target=$TARGET_C strength=$STRENGTH time_ms=$TIME_MS kp=$KP ki=$KI kd=$KD floor=$FLOOR algo=$ALGO boost=$BOOST wall_off=$WALL_OFF interval_ms=$INTERVAL_MS test_boost=$TEST_BOOST test_wall=$TEST_WALL"
     echo "device=$DEV_SOC model=$DEV_MODEL clusters=$CL_COUNT"
     read_pid "$PIDFILE"
     if pid_alive "$OUT_PID" "thermal_daemon.sh"; then
@@ -806,6 +939,6 @@ log)
     ;;
 
 *)
-    echo "usage: thermal_ctl.sh status|set <wall>|set-algo <pid|legacy>|set-boost <on|off>|set-wall <on|off>|set-interval <ms>|set-strength <0..100>|test-start|test-status|test-stop|components|log"
+    echo "usage: thermal_ctl.sh status|set <wall>|set-algo <pid|legacy>|set-boost <on|off>|set-wall <on|off>|set-interval <ms>|set-pid <target|kp|ki|kd|floor|strength|time> <value>|reset-pid|set-strength <0..100>|test-start|test-status|test-stop|components|log"
     ;;
 esac

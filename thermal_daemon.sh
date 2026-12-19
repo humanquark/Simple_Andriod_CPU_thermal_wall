@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 用户态 CPU 温控墙 daemon v0.5.0-pre
+# 用户态 CPU 温控墙 daemon v0.5.0-pre2
 #
 # 设计要点：
 # - 不再写死 cpu0/cpu6。按内核实际 cpufreq policy 发现 1..4 个集群，
@@ -34,6 +34,9 @@ WALL_OFF_FILE="$DIR/wall_off"
 ZONES_FILE="$DIR/zones.list"
 ZONE_KIND_FILE="$DIR/zones.kind"
 WAKE_FILE="$DIR/wake"
+TEST_BOOST_FILE="$DIR/test_boost"
+TEST_WALL_FILE="$DIR/test_wall"
+TEST_PID="$DIR/test.pid"
 
 . "$DIR/thermal_lib.sh"
 
@@ -43,9 +46,14 @@ MIN_INTERVAL=1
 MAX_INTERVAL=10
 DEFAULT_MARGIN_C=1
 DEFAULT_STRENGTH=50
+DEFAULT_TIME_MS=0
+DEFAULT_KP=120
+DEFAULT_KI=60
+DEFAULT_KD=60
+DEFAULT_FLOOR=600
 DEFAULT_INTERVAL_MS=1000
-MIN_INTERVAL_MS=100
-MAX_INTERVAL_MS=10000
+MIN_INTERVAL_MS=50
+MAX_INTERVAL_MS=2000
 REASSERT_SEC=30
 TIME_PERIOD_MS=2000000000
 FAST_BAND_C=8
@@ -61,11 +69,20 @@ INTERVAL=1
 INTERVAL_MS=$DEFAULT_INTERVAL_MS
 MARGIN_C=$DEFAULT_MARGIN_C
 STRENGTH=$DEFAULT_STRENGTH
+TIME_MS=$DEFAULT_TIME_MS
+KP=$DEFAULT_KP
+KI=$DEFAULT_KI
+KD=$DEFAULT_KD
+FLOOR=$DEFAULT_FLOOR
 ALGO="pid"
 BOOST=0
 WALL_OFF=0
 CFG_LAST_MS=-1000000
 FORCE_CFG=0
+TEST_BOOST=0
+TEST_WALL=0
+RUN_WALL=95
+RUN_RELEASE=85
 
 REQ0=0
 REQ1=0
@@ -90,6 +107,7 @@ BIAS=0
 SLOPE_F=0
 T_FILT_MC=""
 T_FILT_MS=0
+APPLIED_PM=""
 FAST_UNTIL=0
 OFF_DONE=0
 
@@ -147,6 +165,7 @@ uptime_ms() {
 
 load_cfg() {
     local w=95 r=85 i=1 m=$DEFAULT_MARGIN_C k v ms="" s=$DEFAULT_STRENGTH
+    local tm=$DEFAULT_TIME_MS kp=$DEFAULT_KP ki=$DEFAULT_KI kd=$DEFAULT_KD fl=$DEFAULT_FLOOR
     if [ -f "$CFG" ]; then
         while IFS='=' read -r k v; do
             case "$k" in
@@ -156,6 +175,11 @@ load_cfg() {
                 INTERVAL_MS) if is_uint "$v"; then norm_num "$v"; ms=$OUT_NUM; fi ;;
                 MARGIN_C)  if is_uint "$v"; then norm_num "$v"; m=$OUT_NUM; fi ;;
                 STRENGTH)  if is_uint "$v"; then norm_num "$v"; s=$OUT_NUM; fi ;;
+                TIME_MS)   if is_uint "$v"; then norm_num "$v"; tm=$OUT_NUM; fi ;;
+                KP)        if is_uint "$v"; then norm_num "$v"; kp=$OUT_NUM; fi ;;
+                KI)        if is_uint "$v"; then norm_num "$v"; ki=$OUT_NUM; fi ;;
+                KD)        if is_uint "$v"; then norm_num "$v"; kd=$OUT_NUM; fi ;;
+                FLOOR)     if is_uint "$v"; then norm_num "$v"; fl=$OUT_NUM; fi ;;
             esac
         done < "$CFG"
     fi
@@ -177,6 +201,16 @@ load_cfg() {
     [ "$m" -gt 10 ] && m=10
     [ "$s" -lt 0 ] && s=0
     [ "$s" -gt 100 ] && s=100
+    [ "$tm" -lt 0 ] && tm=0
+    [ "$tm" -gt 2000 ] && tm=2000
+    [ "$kp" -lt 0 ] && kp=0
+    [ "$kp" -gt 300 ] && kp=300
+    [ "$ki" -lt 0 ] && ki=0
+    [ "$ki" -gt 200 ] && ki=200
+    [ "$kd" -lt 0 ] && kd=0
+    [ "$kd" -gt 200 ] && kd=200
+    [ "$fl" -lt 0 ] && fl=0
+    [ "$fl" -gt 1000 ] && fl=1000
     WALL_C=$w
     RELEASE_C=$r
     INTERVAL=$(( (ms + 999) / 1000 ))
@@ -184,6 +218,11 @@ load_cfg() {
     INTERVAL_MS=$ms
     MARGIN_C=$m
     STRENGTH=$s
+    TIME_MS=$tm
+    KP=$kp
+    KI=$ki
+    KD=$kd
+    FLOOR=$fl
 }
 
 base_sleep() {
@@ -224,6 +263,28 @@ read_markers() {
     if [ -e "$BOOST_FILE" ] || [ -e "$LEGACY_UNLOCK_FILE" ]; then BOOST=1; fi
     WALL_OFF=0
     if [ -e "$WALL_OFF_FILE" ]; then WALL_OFF=1; fi
+    TEST_BOOST=0
+    if [ -e "$TEST_BOOST_FILE" ]; then TEST_BOOST=1; fi
+    TEST_WALL=0
+    if [ -e "$TEST_WALL_FILE" ]; then
+        local _tw=""
+        IFS= read -r _tw < "$TEST_WALL_FILE" 2>/dev/null
+        if is_uint "$_tw"; then
+            norm_num "$_tw"; _tw=$OUT_NUM
+            if [ "$_tw" -ge "$MIN_WALL" ] && [ "$_tw" -le "$MAX_WALL" ]; then TEST_WALL=$_tw; fi
+        fi
+    fi
+    # 测试进程被强杀时，下一次循环清理测试专用的临时提速/降墙，避免长期持续。
+    if [ "$TEST_BOOST" = 1 ] || [ "$TEST_WALL" -gt 0 ]; then
+        local _tp=""
+        [ -f "$TEST_PID" ] && IFS= read -r _tp < "$TEST_PID" 2>/dev/null
+        if ! is_uint "$_tp" || ! kill -0 "$_tp" 2>/dev/null; then
+            rm -f "$TEST_BOOST_FILE" "$TEST_WALL_FILE" 2>/dev/null
+            TEST_BOOST=0
+            TEST_WALL=0
+            log_now "stale test markers cleared (test process not running)"
+        fi
+    fi
 }
 
 # 新控制律：
@@ -241,7 +302,7 @@ pid_step() {
 
     wall_mc=$(( wall_c * 1000 ))
     target_mc=$(( (wall_c - margin_c) * 1000 ))
-    rel_mc=$(( RELEASE_C * 1000 ))
+    rel_mc=$(( RUN_RELEASE * 1000 ))
     if [ -z "$T_FILT_MC" ]; then
         T_FILT_MC=$raw_mc
         T_FILT_MS=$now_ms
@@ -275,6 +336,7 @@ pid_step() {
         if [ "$BIAS" -gt 0 ]; then BIAS=$(( BIAS * 7 / 8 )); fi
         [ "$BIAS" -gt 400 ] && BIAS=400
         [ "$BIAS" -lt -300 ] && BIAS=-300
+        APPLIED_PM=0
         OUT_PM=0
         return 0
     fi
@@ -286,14 +348,14 @@ pid_step() {
         if [ "$t" -le "$target_mc" ]; then
             out_raw=1000
         else
-            out_raw=$(( 600 * (wall_mc - t) / (wall_mc - target_mc) ))
+            out_raw=$(( FLOOR * (wall_mc - t) / (wall_mc - target_mc) ))
         fi
     elif [ "$t" -le "$knee_mc" ]; then
         out_raw=1000
     elif [ "$t" -le "$target_mc" ]; then
-        out_raw=$(( 1000 - (t - knee_mc) * 400 / 1000 ))
+        out_raw=$(( 1000 - (t - knee_mc) * (1000 - FLOOR) / 1000 ))
     else
-        out_raw=$(( 600 * (wall_mc - t) / (wall_mc - target_mc) ))
+        out_raw=$(( FLOOR * (wall_mc - t) / (wall_mc - target_mc) ))
     fi
     # 降频强度：只缩放墙下的基准回落；50 = 旧行为，0 减半回落，100 加大到 1.5 倍。
     # 硬墙分支在此之前已返回，所以不会影响硬墙保护。
@@ -307,10 +369,10 @@ pid_step() {
     # 温度已经比目标低 0.3℃ 以上：上一次过热的负积分不再适用，立刻丢弃，
     # 否则负载刚结束时仍会被旧负积分压着，表现为“涨得慢”。
     if [ "$err" -gt 300 ] && [ "$BIAS" -lt 0 ]; then BIAS=0; fi
-    pterm=$(( err * 120 / 1000 ))
+    pterm=$(( err * KP / 1000 ))
     [ "$pterm" -gt 300 ] && pterm=300
     [ "$pterm" -lt -300 ] && pterm=-300
-    dterm=$(( -(SLOPE_F * 60 / 1000) ))
+    dterm=$(( -(SLOPE_F * KD / 1000) ))
     [ "$dterm" -gt 200 ] && dterm=200
     [ "$dterm" -lt -200 ] && dterm=-200
 
@@ -320,13 +382,13 @@ pid_step() {
 
     # 抗积分饱和；低于目标时增长快，高于目标时缓慢回落
     if [ "$err" -gt 0 ]; then
-        ki=60
+        ki=$KI
         if [ "$out" -lt 1000 ] || [ $(( out_raw + pterm + dterm + BIAS )) -lt 1000 ]; then
             delta=$(( ki * err / 1000 * dt / 1000 ))
             BIAS=$(( BIAS + delta ))
         fi
     elif [ "$err" -lt 0 ]; then
-        ki=24
+        ki=$(( KI * 40 / 100 ))
         if [ "$out" -gt 0 ] || [ $(( out_raw + pterm + dterm + BIAS )) -gt 0 ]; then
             delta=$(( ki * err / 1000 * dt / 1000 ))
             BIAS=$(( BIAS + delta ))
@@ -337,6 +399,13 @@ pid_step() {
     [ "$BIAS" -gt 400 ] && BIAS=400
     [ "$BIAS" -lt -300 ] && BIAS=-300
 
+    # 降频时间：对 PID 输出做时间常数平滑。0 表示立即响应；越大，变化越慢越平滑。
+    if [ "$TIME_MS" -gt 0 ] && [ -n "$APPLIED_PM" ] && [ "$dt" -gt 0 ]; then
+        out=$(( (APPLIED_PM * TIME_MS + out * dt) / (TIME_MS + dt) ))
+        [ "$out" -gt 1000 ] && out=1000
+        [ "$out" -lt 0 ] && out=0
+    fi
+    APPLIED_PM=$out
     OUT_PM=$out
 }
 
@@ -390,7 +459,7 @@ apply_cluster() {
     elif [ "$cur" -gt "$target" ]; then
         if ! is_uint "$mn" || [ "$cur" != "$mn" ]; then write=1; fi
     elif [ "$cur" -lt "$target" ]; then
-        if [ $(( now - lastts )) -ge "$REASSERT_SEC" ]; then write=1; fi
+        if [ "$TEST_BOOST" = 1 ] || [ $(( now - lastts )) -ge "$REASSERT_SEC" ]; then write=1; fi
     fi
 
     if [ "$write" = 1 ]; then
@@ -480,7 +549,7 @@ ALGO=$OUT_ALGO
 load_cfg
 
 if [ ! -f "$CFG" ]; then
-    printf 'WALL_C=95\nRELEASE_C=85\nINTERVAL=1\nINTERVAL_MS=1000\nMARGIN_C=%s\nSTRENGTH=50\n' "$DEFAULT_MARGIN_C" > "$CFG.tmp" 2>/dev/null && \
+    printf 'WALL_C=95\nRELEASE_C=85\nINTERVAL=1\nINTERVAL_MS=1000\nMARGIN_C=%s\nSTRENGTH=50\nTIME_MS=0\nKP=120\nKI=60\nKD=60\nFLOOR=600\n' "$DEFAULT_MARGIN_C" > "$CFG.tmp" 2>/dev/null && \
         mv -f "$CFG.tmp" "$CFG" 2>/dev/null
 fi
 if [ ! -f "$CEIL_FILE" ]; then
@@ -490,7 +559,7 @@ tw_load_ceilings "$CEIL_FILE"
 tw_scan_cpu_zones
 write_zone_cache
 
-log_now "daemon started (v0.5.0-pre) pid=$$ sys=$SYS clusters=$CL_COUNT sensors=$(printf '%s' "$CPU_ZONES" | wc -w) kind=$CPU_ZONE_KIND interval_ms=$INTERVAL_MS strength=$STRENGTH"
+log_now "daemon started (v0.5.0-pre2) pid=$$ sys=$SYS clusters=$CL_COUNT sensors=$(printf '%s' "$CPU_ZONES" | wc -w) kind=$CPU_ZONE_KIND interval_ms=$INTERVAL_MS strength=$STRENGTH time_ms=$TIME_MS"
 
 uptime_ms
 T0_MS=$OUT_MS
@@ -506,7 +575,7 @@ while :; do
         PREV_STATE_SIG=""
         STATE_DIRTY=0
         CTRL_SIG_PREV=""
-        T_FILT_MC=""; T_FILT_MS=0; SLOPE_F=0; BIAS=0; FAST_UNTIL=0
+        T_FILT_MC=""; T_FILT_MS=0; SLOPE_F=0; BIAS=0; APPLIED_PM=""; FAST_UNTIL=0
         log_now "uptime ms wrapped; timers/controller state reset"
     fi
     PREV_ABS_MS=$OUT_MS
@@ -524,17 +593,31 @@ while :; do
         FORCE_CFG=0
     fi
 
-    _sig="$WALL_C:$RELEASE_C:$MARGIN_C:$STRENGTH:$ALGO:$BOOST:$WALL_OFF"
+    RUN_WALL=$WALL_C
+    RUN_RELEASE=$RELEASE_C
+    if [ "$TEST_WALL" -gt 0 ]; then
+        RUN_WALL=$TEST_WALL
+        RUN_RELEASE=$RELEASE_C
+        if [ "$RUN_RELEASE" -ge "$RUN_WALL" ]; then
+            RUN_RELEASE=$(( RUN_WALL - 10 ))
+            [ "$RUN_RELEASE" -lt 40 ] && RUN_RELEASE=40
+        fi
+    fi
+    BOOST_EFF=0
+    if [ "$BOOST" = 1 ] || [ "$TEST_BOOST" = 1 ]; then BOOST_EFF=1; fi
+
+    _sig="$RUN_WALL:$RUN_RELEASE:$MARGIN_C:$STRENGTH:$TIME_MS:$KP:$KI:$KD:$FLOOR:$ALGO:$BOOST_EFF:$WALL_OFF"
     if [ "$ALGO" != "$ALGO_PREV" ] || [ "$_sig" != "$CTRL_SIG_PREV" ]; then
         BIAS=0
         SLOPE_F=0
         T_FILT_MC=""
         T_FILT_MS=0
+        APPLIED_PM=""
         FAST_UNTIL=0
         OFF_DONE=0
         ALGO_PREV=$ALGO
         CTRL_SIG_PREV=$_sig
-        log_now "control reset: algo=$ALGO wall=$WALL_C release=$RELEASE_C margin=$MARGIN_C strength=$STRENGTH boost=$BOOST wall_off=$WALL_OFF clusters=$CL_COUNT"
+        log_now "control reset: algo=$ALGO wall=$RUN_WALL release=$RUN_RELEASE margin=$MARGIN_C strength=$STRENGTH time_ms=$TIME_MS kp=$KP ki=$KI kd=$KD floor=$FLOOR boost=$BOOST_EFF wall_off=$WALL_OFF clusters=$CL_COUNT"
     fi
 
     if [ -z "$CPU_ZONES" ]; then
@@ -591,7 +674,7 @@ while :; do
     elif [ "$_valid" = 1 ]; then
         _tc=$_maxt
         if [ "$ALGO" = "pid" ]; then
-            pid_step "$_maxmc" "$_rel_ms" "$WALL_C" "$MARGIN_C"
+            pid_step "$_maxmc" "$_rel_ms" "$RUN_WALL" "$MARGIN_C"
             _pm=$OUT_PM
             i=0
             while [ "$i" -lt "$CL_COUNT" ]; do
@@ -599,7 +682,7 @@ while :; do
                 eval "_max=\$CL_MAX_$i"
                 eval "_min=\$CL_MIN_$i"
                 eval "_tbl=\$CL_TBL_$i"
-                if [ "$BOOST" = 1 ]; then _ceil=$_max; else eval "_ceil=\$CL_CEIL_$i"; fi
+                if [ "$BOOST_EFF" = 1 ]; then _ceil=$_max; else eval "_ceil=\$CL_CEIL_$i"; fi
                 _r=$(( _ceil - _min ))
                 _raw=$(( _min + (_r / 1000) * _pm + ((_r % 1000) * _pm) / 1000 ))
                 if [ -n "$_tbl" ]; then resolve_freq "$_raw" "$_tbl" "$_min"; else OUT_F=$_raw; fi
@@ -619,10 +702,10 @@ while :; do
                 eval "_max=\$CL_MAX_$i"
                 eval "_min=\$CL_MIN_$i"
                 eval "_tbl=\$CL_TBL_$i"
-                if [ "$BOOST" = 1 ]; then _ceil=$_max; else eval "_ceil=\$CL_CEIL_$i"; fi
-                calc_freq "$_tc" "$_ceil" "$_min" "$WALL_C" "$RELEASE_C"
+                if [ "$BOOST_EFF" = 1 ]; then _ceil=$_max; else eval "_ceil=\$CL_CEIL_$i"; fi
+                calc_freq "$_tc" "$_ceil" "$_min" "$RUN_WALL" "$RUN_RELEASE"
                 _raw=$OUT_FREQ
-                if [ "$_tc" -lt "$WALL_C" ] && [ "$STRENGTH" -ne 50 ]; then
+                if [ "$_tc" -lt "$RUN_WALL" ] && [ "$STRENGTH" -ne 50 ]; then
                     _red=$(( _ceil - _raw ))
                     _red=$(( _red * (50 + STRENGTH) / 100 ))
                     _raw=$(( _ceil - _red ))
@@ -640,9 +723,9 @@ while :; do
             done
         fi
 
-        if [ "$_tc" -ge "$WALL_C" ]; then
+        if [ "$_tc" -ge "$RUN_WALL" ]; then
             _state="throttling"
-        elif [ "$_tc" -gt "$RELEASE_C" ]; then
+        elif [ "$_tc" -gt "$RUN_RELEASE" ]; then
             _state="moderate"
         else
             _state="released"
@@ -652,6 +735,7 @@ while :; do
         log_event "没有可用的 CPU 温度读数，本轮不调整频率"
         T_FILT_MC=""
         SLOPE_F=0
+        APPLIED_PM=""
     fi
 
     # 状态快照：只在状态/目标/有效上限变化时写，且状态变化或间隔>=10s
@@ -670,7 +754,7 @@ while :; do
         _msig="$_msig$_tgt:$_m|"
         i=$(( i + 1 ))
     done
-    _state_sig="$_state|$_valid|$STRENGTH|$_msig"
+    _state_sig="$_state|$_valid|$STRENGTH|$FLOOR|$_msig"
     if [ "$_state_sig" != "$PREV_STATE_SIG" ]; then
         STATE_DIRTY=1
         PREV_STATE_SIG=$_state_sig
@@ -679,8 +763,8 @@ while :; do
         if [ "$_state" != "$PREV_STATE" ] || [ $(( _now - STATE_TS )) -ge 10 ]; then
             _epoch=$(date +%s 2>/dev/null)
             case "$_epoch" in ''|*[!0-9]*) _epoch=0 ;; esac
-            printf '{"ts":%s,"temp":%s,"wall":%s,"release":%s,"margin":%s,"strength":%s,"interval_ms":%s,"algo":"%s","boost":%s,"off":%s,"bias":%s,"slope":%s,"state":"%s","sensor":%s,"clusters":%s,"target":[%s],"max":[%s]}\n' \
-                "$_epoch" "${_maxt:-0}" "$WALL_C" "$RELEASE_C" "$MARGIN_C" "$STRENGTH" "$INTERVAL_MS" "$ALGO" "$BOOST" "$WALL_OFF" \
+            printf '{"ts":%s,"temp":%s,"wall":%s,"wall_config":%s,"test_wall":%s,"release":%s,"margin":%s,"strength":%s,"time_ms":%s,"kp":%s,"ki":%s,"kd":%s,"floor":%s,"interval_ms":%s,"algo":"%s","boost":%s,"test_boost":%s,"off":%s,"bias":%s,"slope":%s,"state":"%s","sensor":%s,"clusters":%s,"target":[%s],"max":[%s]}\n' \
+                "$_epoch" "${_maxt:-0}" "$RUN_WALL" "$WALL_C" "$TEST_WALL" "$RUN_RELEASE" "$MARGIN_C" "$STRENGTH" "$TIME_MS" "$KP" "$KI" "$KD" "$FLOOR" "$INTERVAL_MS" "$ALGO" "$BOOST_EFF" "$TEST_BOOST" "$WALL_OFF" \
                 "$BIAS" "$SLOPE_F" "$_state" "$_valid" "$CL_COUNT" "$_tgts" "$_maxs" > "$STATE.tmp" 2>/dev/null && \
                 mv -f "$STATE.tmp" "$STATE" 2>/dev/null
             STATE_TS=$_now
@@ -705,7 +789,7 @@ while :; do
     # - 关闭温控墙时 1..10s 慢轮询，只等待重新开启。
     _fast=0
     if [ "$WALL_OFF" = 0 ] && [ "$_valid" = 1 ]; then
-        if [ "$_maxt" -ge $(( WALL_C - FAST_BAND_C )) ]; then
+        if [ "$_maxt" -ge $(( RUN_WALL - FAST_BAND_C )) ]; then
             _fast=1
         fi
         i=0
@@ -730,8 +814,15 @@ while :; do
     if [ "$WALL_OFF" = 1 ]; then
         # 关闭墙时只等待重新开启，固定 1s，避免用户把查询间隔设得很长后关墙→开墙反应迟钝。
         sleep 1
+    elif [ "$TEST_BOOST" = 1 ]; then
+        # 烤机自检期间用 200ms 轮询反复写回测试提速，便于识别系统锁频。
+        sleep 0.2
     elif [ "$_fast" = 1 ]; then
-        sleep "$FAST_SLEEP"
+        if [ "$INTERVAL_MS" -lt 100 ]; then
+            base_sleep
+        else
+            sleep "$FAST_SLEEP"
+        fi
     else
         base_sleep
     fi
