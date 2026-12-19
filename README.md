@@ -1,6 +1,8 @@
-<img width="1272" height="2800" alt="1246563" src="https://github.com/user-attachments/assets/ff5b1dff-d8a5-4e99-8594-17c15449c200" />
-<img width="1272" height="2800" alt="1246564" src="https://github.com/user-attachments/assets/998e8727-866a-467f-87c1-48066c75d7ba" />
+
 # 用户态 CPU 温控墙（Simple_Andriod_CPU_thermal_wall）
+
+<img width="272" height="595" alt="1246563" src="https://github.com/user-attachments/assets/ff5b1dff-d8a5-4e99-8594-17c15449c200" />
+<img width="272" height="595" alt="1246564" src="https://github.com/user-attachments/assets/998e8727-866a-467f-87c1-48066c75d7ba" />
 
 开发者：Deepseek V4.1Flash, humanquark
 许可证：GPL-3.0（见 `LICENSE`）
