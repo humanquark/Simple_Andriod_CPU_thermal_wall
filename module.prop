@@ -1,0 +1,6 @@
+id=thermal_wall_95
+name=CPU 温控墙 95℃ (Ace 6)
+version=4.1.1
+versionCode=12
+author=DSH
+description=userspace CPU 温控 + KernelSU WebUI。每 1s 读 cpu-* 结温，按墙体 95℃ 线性限频；自动对齐 cpufreq 频率表、只维护自己的 max 请求（系统 cooling 等独立上限由内核叠加）、温度读不到时不乱写、看门狗自动重启守护；WebUI 可看温区/温控组件/日志并滑块调墙（70~105℃）。

@@ -1,0 +1,16 @@
+# runtime state
+config
+ceilings
+state.json
+daemon.log
+*.pid
+restart
+unlock
+algo
+test.json
+test.status
+test.pid
+test_load.pid
+*.tmp
+# build output
+*.zip
