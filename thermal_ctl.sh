@@ -1,6 +1,6 @@
 #!/system/bin/sh
 # thermal_ctl.sh v4.2.0 — WebUI 调用的查询/设置脚本
-# 用法: thermal_ctl.sh status | set <wall> | set-algo <pid|legacy> | set-unlock <on|off> | components | log
+# 用法: thermal_ctl.sh status | set <wall> | set-algo <pid|legacy> | set-unlock <on|off> | test-start | test-status | test-stop | components | log
 
 PATH=/system/bin:/system/xbin:/vendor/bin:/odm/bin:$PATH
 export PATH
@@ -20,6 +20,13 @@ WDPID="$DIR/watchdog.pid"
 STATE="$DIR/state.json"
 LOG="$DIR/daemon.log"
 MODPROP="$DIR/module.prop"
+TEST_SCRIPT="$DIR/thermal_test.sh"
+TEST_PID="$DIR/test.pid"
+TEST_STATUS="$DIR/test.status"
+TEST_RESULT="$DIR/test.json"
+TEST_LOAD="$DIR/test_load.pid"
+TEST_LOG="$DIR/test.log"
+LOAD_MARK="thermal_wall_stress"
 
 MIN_WALL=70
 MAX_WALL=105
@@ -202,6 +209,11 @@ read_pid() {
     fi
 }
 
+test_running() {
+    read_pid "$TEST_PID"
+    pid_alive "$OUT_PID" "thermal_test.sh"
+}
+
 # 系统 cpufreq cooling 是否处于激活状态
 cooling_limited() {
     local c ty cs
@@ -378,6 +390,82 @@ set-algo)
     fi
     ;;
 
+test-start)
+    read_pid "$PIDFILE"
+    if ! pid_alive "$OUT_PID" "thermal_daemon.sh"; then
+        echo '{"ok":false,"err":"daemon_down"}'
+        exit 0
+    fi
+    if [ -e "$UNLOCK_FILE" ]; then
+        echo '{"ok":false,"err":"unlock_on"}'
+        exit 0
+    fi
+    if test_running; then
+        echo '{"ok":false,"err":"already_running"}'
+        exit 0
+    fi
+    if [ ! -f "$TEST_SCRIPT" ]; then
+        echo '{"ok":false,"err":"no_test_script"}'
+        exit 0
+    fi
+    rm -f "$TEST_RESULT" "$TEST_RESULT.tmp" "$TEST_STATUS" "$TEST_STATUS.tmp" "$TEST_LOAD" "$TEST_PID" 2>/dev/null
+    if command -v nohup >/dev/null 2>&1; then
+        nohup sh "$TEST_SCRIPT" >> "$TEST_LOG" 2>&1 &
+    else
+        sh "$TEST_SCRIPT" >> "$TEST_LOG" 2>&1 &
+    fi
+    tp=$!
+    echo "$tp" > "$TEST_PID" 2>/dev/null
+    printf '{"ok":true,"started":true,"pid":%s}\n' "$tp"
+    ;;
+
+test-stop)
+    was=0
+    if test_running; then
+        was=1
+        kill "$OUT_PID" 2>/dev/null
+        _i=0
+        while [ "$_i" -lt 20 ]; do
+            test_running || break
+            sleep 0.2
+            _i=$(( _i + 1 ))
+        done
+        if test_running; then kill -9 "$OUT_PID" 2>/dev/null; fi
+    fi
+    pkill -f "$LOAD_MARK" 2>/dev/null
+    pkill -9 -f "$LOAD_MARK" 2>/dev/null
+    if [ -f "$TEST_LOAD" ]; then
+        while IFS= read -r _lp; do
+            if is_uint "$_lp" && kill -0 "$_lp" 2>/dev/null; then kill -9 "$_lp" 2>/dev/null; fi
+        done < "$TEST_LOAD"
+    fi
+    rm -f "$TEST_LOAD" "$TEST_PID" "$TEST_STATUS" "$TEST_STATUS.tmp" 2>/dev/null
+    if [ "$was" = 1 ] && [ ! -s "$TEST_RESULT" ]; then
+        _epoch=$(date +%s 2>/dev/null)
+        case "$_epoch" in ''|*[!0-9]*) _epoch=0 ;; esac
+        printf '{"running":false,"ts":%s,"verdict":"cancelled","reason":"用户停止测试","advice":"如需验证请重新开始测试。","wall":%s,"target":%s,"margin":%s,"algo":"%s","start_c":0,"peak_c":0,"crossed":0,"control_ms":-1,"recover_ms":-1,"recover_after_stop_ms":-1,"stop_ms":-1,"elapsed_ms":0,"daemon":0,"already_min":0,"safety_abort":0,"cores":0}\n' \
+            "$_epoch" "$WALL_C" "$TARGET_C" "$MARGIN_C" "$ALGO" > "$TEST_RESULT.tmp" 2>/dev/null && \
+            mv -f "$TEST_RESULT.tmp" "$TEST_RESULT" 2>/dev/null
+    fi
+    printf '{"ok":true,"stopped":%s}\n' "$was"
+    ;;
+
+test-status)
+    if [ -s "$TEST_RESULT" ]; then
+        cat "$TEST_RESULT" 2>/dev/null
+    elif test_running; then
+        if [ -s "$TEST_STATUS" ]; then
+            cat "$TEST_STATUS" 2>/dev/null
+        else
+            echo '{"running":true,"phase":"starting"}'
+        fi
+    elif [ -f "$TEST_STATUS" ]; then
+        echo '{"running":false,"verdict":"error","reason":"测试进程异常退出","advice":"请重新测试；把 test.log 发给开发者。"}'
+    else
+        echo '{"running":false,"verdict":"none"}'
+    fi
+    ;;
+
 components)
     echo "=== thermal_wall v$VER ==="
     echo "wall=$WALL_C release=$RELEASE_C margin=$MARGIN_C target=$TARGET_C algo=$ALGO unlock=$UNLOCK interval=$INTERVAL"
@@ -539,9 +627,23 @@ log)
     else
         echo "(none)"
     fi
+    echo
+    echo "=== test.json ==="
+    if [ -s "$TEST_RESULT" ]; then
+        cat "$TEST_RESULT" 2>/dev/null
+    else
+        echo "(none)"
+    fi
+    echo
+    echo "=== test.log (last 30) ==="
+    if [ -s "$TEST_LOG" ]; then
+        tail -n 30 "$TEST_LOG" 2>/dev/null
+    else
+        echo "(none)"
+    fi
     ;;
 
 *)
-    echo "usage: thermal_ctl.sh status|set <wall>|set-algo <pid|legacy>|set-unlock <on|off>|components|log"
+    echo "usage: thermal_ctl.sh status|set <wall>|set-algo <pid|legacy>|set-unlock <on|off>|test-start|test-status|test-stop|components|log"
     ;;
 esac

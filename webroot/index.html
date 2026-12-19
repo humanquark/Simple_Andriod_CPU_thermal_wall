@@ -174,6 +174,27 @@
   .switch input:checked + .track{background:var(--error)}
   .switch input:checked + .track:before{transform:translateX(20px)}
   .switch input:focus-visible + .track{outline:2px solid var(--primary);outline-offset:2px}
+  .test-live{display:none;margin-top:14px}
+  .test-live.show{display:block}
+  .test-line{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--outline)}
+  .test-temp{font-size:32px;font-weight:600;line-height:1.1;margin-top:4px;font-variant-numeric:tabular-nums}
+  .test-meta{font-size:11px;color:var(--outline);margin-top:3px}
+  .test-progress{height:6px;border-radius:999px;background:var(--track);overflow:hidden;margin-top:10px}
+  .test-progress-bar{height:100%;width:0;border-radius:999px;background:linear-gradient(90deg,var(--primary),var(--btn-2));transition:width .25s}
+  .test-result{display:none;margin-top:14px;padding:12px 13px;border-radius:16px;background:var(--panel-bg);border:1px solid var(--panel-border)}
+  .test-result.show{display:block}
+  .test-verdict{display:inline-block;font-size:12px;font-weight:700;padding:4px 11px;border-radius:999px;margin-bottom:8px}
+  .test-verdict.pass{background:var(--good-bg);color:var(--good)}
+  .test-verdict.warn{background:var(--moderate-bg);color:var(--warn)}
+  .test-verdict.fail,.test-verdict.error{background:var(--throttle-bg);color:var(--error)}
+  .test-verdict.inconclusive,.test-verdict.cancelled{background:var(--surface-variant);color:var(--on-surface-variant)}
+  .test-reason{font-size:12px;line-height:1.65}
+  .test-advice{font-size:11.5px;line-height:1.65;color:var(--outline);margin-top:6px}
+  .test-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px}
+  .test-metric{background:var(--cell-bg);border:1px solid var(--cell-border);border-radius:12px;padding:8px 10px}
+  .test-metric .k{font-size:10.5px;color:var(--outline)}
+  .test-metric .v{font-size:13px;font-weight:600;margin-top:2px;font-variant-numeric:tabular-nums}
+  .seg-btn:disabled,.switch input:disabled{cursor:default;opacity:.55}
   .icon-btn{
     width:40px;height:40px;flex:0 0 auto;
     display:flex;align-items:center;justify-content:center;
@@ -370,6 +391,28 @@
     <div class="note" style="margin-top:12px">解锁只能解除本模块自己的 max 请求；内核 cooling、msm_performance 等独立上限由系统保留，无法也不应关闭。</div>
   </section>
 
+  <section class="glass card" id="testCard">
+    <div class="card-head">
+      <div>
+        <div class="card-title">烤机自检</div>
+        <div class="card-sub">短时满载，检查越墙后的降频/回墙响应</div>
+      </div>
+      <button class="btn-ghost" id="testBtn" type="button" style="flex:0 0 auto;padding:9px 14px">开始测试</button>
+    </div>
+    <div class="test-live" id="testLive">
+      <div class="test-line"><span id="testPhase">准备中</span><span id="testElapsed"></span></div>
+      <div class="test-temp"><span id="testTemp">--</span><span class="temp-unit">℃</span></div>
+      <div class="test-meta" id="testMeta"></div>
+      <div class="test-progress"><div class="test-progress-bar" id="testBar"></div></div>
+    </div>
+    <div class="test-result" id="testResult"></div>
+    <div class="actions">
+      <button class="btn-ghost" id="testStop" type="button" style="display:none">停止测试</button>
+      <button class="btn-ghost" id="copyTest" type="button">复制报告</button>
+    </div>
+    <div class="note" style="margin-top:8px">烤机会让 CPU 短时满载、明显发热；约 15 秒，可随时停止。测试启动的满载进程在结束后自动清理。</div>
+  </section>
+
   <details class="glass" id="zonesDetails">
     <summary>
       <span>温区温度 <span class="sub" id="zoneCount" style="font-weight:400;font-size:11px;color:var(--outline)"></span></span>
@@ -516,6 +559,35 @@
       return '&#39;';
     });
   }
+  function copyText(text, okMsg, failMsg){
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    ta.style.top = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    try { ta.select(); ta.setSelectionRange(0, text.length); } catch(e) {}
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch(e) {}
+    document.body.removeChild(ta);
+    if (ok) { toast(okMsg); return; }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      try {
+        var p = navigator.clipboard.writeText(text);
+        if (p && p.then) {
+          p.then(function(){ toast(okMsg); }, function(){ toast(failMsg); });
+        } else {
+          toast(okMsg);
+        }
+      } catch(e) {
+        toast(failMsg);
+      }
+    } else {
+      toast(failMsg);
+    }
+  }
   function fmtFreq(khz){
     var v = Number(khz) || 0;
     if (v <= 0) return '--';
@@ -542,6 +614,11 @@
   var unlocked = false;
   var unlockBusy = false;
   var algoBusy = false;
+  var testRunning = false;
+  var testPollTimer = null;
+  var testPollFails = 0;
+  var testStatusLoading = false;
+  var lastTest = null;
 
   function updateSliderUi(v, rel){
     v = Math.round(Number(v));
@@ -668,6 +745,198 @@
     })(algoButtons[_ai]);
   }
 
+  function phaseLabel(p){
+    if (p === 'heating') return '加热中';
+    if (p === 'holding') return '已越墙 · 观察降频';
+    if (p === 'recovering') return '已停载 · 观察回墙';
+    if (p === 'starting') return '准备中';
+    if (p === 'done') return '收尾';
+    return p || '准备中';
+  }
+  function verdictLabel(v){
+    if (v === 'pass') return '通过';
+    if (v === 'warn') return '注意';
+    if (v === 'fail') return '失败';
+    if (v === 'inconclusive') return '无法判断';
+    if (v === 'error') return '错误';
+    if (v === 'cancelled') return '已停止';
+    return '未测试';
+  }
+  function fmtMs(v){
+    return (v !== null && v !== undefined && Number(v) >= 0) ? (Number(v) + 'ms') : '—';
+  }
+  function updateTestUi(){
+    var btn = $('testBtn');
+    if (btn) {
+      btn.textContent = testRunning ? '测试中…' : '开始测试';
+      btn.disabled = testRunning || unlocked;
+    }
+    var stop = $('testStop');
+    if (stop) stop.style.display = testRunning ? '' : 'none';
+    var us = $('unlockSwitch');
+    if (us) us.disabled = testRunning;
+    var bs = $('algoSeg').getElementsByTagName('button');
+    for (var i = 0; i < bs.length; i++) bs[i].disabled = testRunning;
+    var live = $('testLive');
+    if (live && testRunning) live.classList.add('show');
+  }
+  function renderTestLive(st){
+    if (!st) return;
+    lastTest = null;
+    $('testLive').classList.add('show');
+    $('testResult').classList.remove('show');
+    $('testPhase').textContent = phaseLabel(st.phase);
+    var el = Number(st.elapsed_ms);
+    $('testElapsed').textContent = isFinite(el) ? (el / 1000).toFixed(1) + 's' : '';
+    $('testTemp').textContent = (st.temp_c === null || st.temp_c === undefined) ? '--' : String(st.temp_c);
+    var meta = '峰值 ' + (st.peak_c === null || st.peak_c === undefined ? '--' : st.peak_c) +
+               '℃ · 墙 ' + (st.wall === null || st.wall === undefined ? '--' : st.wall) + '℃';
+    if (Number(st.crossed) === 1) meta += ' · 已越墙';
+    if (Number(st.control_ms) >= 0) meta += ' · 降频 ' + st.control_ms + 'ms';
+    if (Number(st.recover_ms) >= 0) meta += ' · 回墙 ' + st.recover_ms + 'ms';
+    $('testMeta').textContent = meta;
+    var pct = Math.min(100, Math.round((isFinite(el) ? el : 0) / 15000 * 100));
+    $('testBar').style.width = pct + '%';
+  }
+  function renderTestResult(st){
+    if (!st) return;
+    lastTest = st;
+    $('testLive').classList.remove('show');
+    var verdict = st.verdict || 'error';
+    var metrics = [];
+    if (st.peak_c !== null && st.peak_c !== undefined) metrics.push(['峰值', st.peak_c + '℃']);
+    if (st.wall !== null && st.wall !== undefined) metrics.push(['温度墙', st.wall + '℃']);
+    metrics.push(['越墙', Number(st.crossed) ? '是' : '否']);
+    metrics.push(['控制响应', fmtMs(st.control_ms)]);
+    metrics.push(['回墙（带载）', fmtMs(st.recover_ms)]);
+    if (Number(st.recover_after_stop_ms) >= 0) metrics.push(['回墙（停载后）', fmtMs(st.recover_after_stop_ms)]);
+    if (st.algo) metrics.push(['算法', st.algo === 'pid' ? 'PID·AIMD' : '旧版线性']);
+    if (st.cores) metrics.push(['负载核数', st.cores]);
+    if (st.elapsed_ms !== null && st.elapsed_ms !== undefined) metrics.push(['耗时', (Number(st.elapsed_ms) / 1000).toFixed(1) + 's']);
+    var html = '<div class="test-verdict ' + esc(verdict) + '">' + esc(verdictLabel(verdict)) + '</div>';
+    html += '<div class="test-reason">' + esc(st.reason || '') + '</div>';
+    if (st.advice) html += '<div class="test-advice">' + esc(st.advice) + '</div>';
+    html += '<div class="test-metrics">';
+    for (var i = 0; i < metrics.length; i++) {
+      html += '<div class="test-metric"><div class="k">' + esc(metrics[i][0]) +
+              '</div><div class="v">' + esc(metrics[i][1]) + '</div></div>';
+    }
+    html += '</div>';
+    $('testResult').innerHTML = html;
+    $('testResult').classList.add('show');
+  }
+  function stopTestPolling(){
+    if (testPollTimer) {
+      clearTimeout(testPollTimer);
+      testPollTimer = null;
+    }
+  }
+  function startTestPoll(){
+    if (testPollTimer) return;
+    testPollTimer = setTimeout(pollTest, 300);
+  }
+  function pollTest(){
+    testPollTimer = null;
+    if (!testRunning) return;
+    ctl('test-status', 8000).then(function(out){
+      var st = null;
+      try { st = JSON.parse(String(out).trim()); } catch(e) {}
+      if (!st) {
+        testPollFails++;
+        if (testPollFails < 5) testPollTimer = setTimeout(pollTest, 500);
+        else { testRunning = false; updateTestUi(); toast('测试状态读取失败'); }
+        return;
+      }
+      testPollFails = 0;
+      if (st.running) {
+        renderTestLive(st);
+        testPollTimer = setTimeout(pollTest, 300);
+      } else {
+        testRunning = false;
+        updateTestUi();
+        if (st.verdict && st.verdict !== 'none') renderTestResult(st);
+      }
+    }, function(err){
+      testPollFails++;
+      if (testPollFails < 5) testPollTimer = setTimeout(pollTest, 500);
+      else { testRunning = false; updateTestUi(); toast('测试状态读取失败'); }
+    });
+  }
+  function refreshTestStatus(){
+    if (testStatusLoading) return;
+    testStatusLoading = true;
+    ctl('test-status', 8000).then(function(out){
+      testStatusLoading = false;
+      var st = null;
+      try { st = JSON.parse(String(out).trim()); } catch(e) {}
+      if (!st) return;
+      if (st.running) {
+        testRunning = true;
+        updateTestUi();
+        renderTestLive(st);
+        startTestPoll();
+      } else {
+        testRunning = false;
+        stopTestPolling();
+        updateTestUi();
+        if (st.verdict && st.verdict !== 'none') renderTestResult(st);
+        else { $('testLive').classList.remove('show'); $('testResult').classList.remove('show'); }
+      }
+    }, function(err){
+      testStatusLoading = false;
+    });
+  }
+
+  $('testBtn').addEventListener('click', function(){
+    if (testRunning) return;
+    if (unlocked) { toast('请先关闭最大频率解锁'); return; }
+    if (!window.confirm('烤机会让 CPU 短时满载并明显发热，约 15 秒，可随时停止。继续？')) return;
+    testPollFails = 0;
+    ctl('test-start', 8000).then(function(out){
+      var r = null;
+      try { r = JSON.parse(String(out).trim()); } catch(e) {}
+      if (r && r.ok) {
+        testRunning = true;
+        updateTestUi();
+        lastTest = null;
+        $('testResult').classList.remove('show');
+        $('testLive').classList.add('show');
+        $('testPhase').textContent = '准备中';
+        $('testTemp').textContent = '--';
+        $('testMeta').textContent = '';
+        $('testElapsed').textContent = '';
+        $('testBar').style.width = '0%';
+        startTestPoll();
+      } else {
+        var err = r && r.err;
+        toast(err === 'daemon_down' ? '守护进程未运行，无法测试' :
+              err === 'unlock_on' ? '请先关闭最大频率解锁' :
+              err === 'already_running' ? '已有测试在进行' :
+              err === 'no_test_script' ? '缺少测试脚本，请重装模块' :
+              ('启动失败: ' + (err || '未知错误')));
+        refreshTestStatus();
+      }
+    }, function(err){
+      toast('启动失败: ' + (err && err.message ? err.message : '命令错误'));
+    });
+  });
+  $('testStop').addEventListener('click', function(){
+    if (!testRunning) return;
+    ctl('test-stop', 8000).then(function(out){
+      testRunning = false;
+      stopTestPolling();
+      updateTestUi();
+      setTimeout(refreshTestStatus, 300);
+    }, function(err){
+      toast('停止失败: ' + (err && err.message ? err.message : '命令错误'));
+    });
+  });
+  $('copyTest').addEventListener('click', function(){
+    if (!lastTest) { toast('暂无测试结果'); return; }
+    copyText('### test ###\n' + JSON.stringify(lastTest, null, 2),
+             '已复制测试报告', '复制失败，请展开诊断数据手动复制');
+  });
+
   function renderZones(d){
     var zones = d.zones || [];
     var html = '';
@@ -767,6 +1036,7 @@
     $('footNote').textContent = '更新于 ' + new Date().toLocaleTimeString() +
       ' · 守护 ' + (d.daemon ? '运行中' : '未运行') +
       ' · 看门狗 ' + (d.watchdog ? '运行中' : '未运行');
+    updateTestUi();
   }
 
   $('zonesDetails').addEventListener('toggle', function(){
@@ -848,31 +1118,7 @@
   });
   $('refreshDiag').addEventListener('click', buildDiag);
   $('copyDiag').addEventListener('click', function(){
-    var box = $('diagBox');
-    var text = box.value;
-    var ok = false;
-    box.focus();
-    try { box.select(); box.setSelectionRange(0, text.length); } catch(e) {}
-    try { ok = document.execCommand('copy'); } catch(e) {}
-    if (ok) {
-      toast('已复制诊断数据');
-      return;
-    }
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      try {
-        var p = navigator.clipboard.writeText(text);
-        if (p && p.then) {
-          p.then(function(){ toast('已复制诊断数据'); },
-                 function(){ toast('复制失败，请长按文本框手动复制'); });
-        } else {
-          toast('已复制诊断数据');
-        }
-      } catch(e) {
-        toast('复制失败，请长按文本框手动复制');
-      }
-    } else {
-      toast('复制失败，请长按文本框手动复制');
-    }
+    copyText($('diagBox').value, '已复制诊断数据', '复制失败，请长按文本框手动复制');
   });
 
   try {
@@ -880,7 +1126,9 @@
   } catch(e) {}
 
   updateSliderUi(95);
+  updateTestUi();
   refresh();
+  refreshTestStatus();
   setInterval(function(){
     if (!document.hidden) refresh();
   }, 3000);

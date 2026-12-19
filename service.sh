@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# thermal_wall service v4.1.1 — 开机启动看门狗（WebUI 由管理器打开，无 HTTP 服务）
+# thermal_wall service v4.2.0 — 开机启动看门狗（WebUI 由管理器打开，无 HTTP 服务）
 
 PATH=/system/bin:/system/xbin:/vendor/bin:/odm/bin:$PATH
 export PATH
@@ -55,14 +55,19 @@ kill_pidfile "$PIDFILE" "thermal_daemon.sh"
 pkill -f "$DIR/thermal_watchdog.sh" 2>/dev/null
 pkill -f "$DIR/thermal_daemon.sh" 2>/dev/null
 pkill -f "$DIR/web_server.sh" 2>/dev/null
+pkill -f "$DIR/thermal_test.sh" 2>/dev/null
+pkill -f "thermal_wall_stress" 2>/dev/null
 sleep 1
 pkill -9 -f "$DIR/thermal_watchdog.sh" 2>/dev/null
 pkill -9 -f "$DIR/thermal_daemon.sh" 2>/dev/null
 pkill -9 -f "$DIR/web_server.sh" 2>/dev/null
+pkill -9 -f "$DIR/thermal_test.sh" 2>/dev/null
+pkill -9 -f "thermal_wall_stress" 2>/dev/null
 sleep 1
 
-# 3) 清理旧版本遗留文件/pid，避免误判
-rm -f "$PIDFILE" "$WDPID" "$STOP" "$DIR/web_server.sh" "$DIR/web_server.pid" "$DIR/status.json" 2>/dev/null
+# 3) 清理旧版本遗留文件/pid/测试快照，避免误判
+rm -f "$PIDFILE" "$WDPID" "$STOP" "$DIR/web_server.sh" "$DIR/web_server.pid" "$DIR/status.json" \
+      "$DIR/test.json" "$DIR/test.status" "$DIR/test.pid" "$DIR/test_load.pid" "$DIR/test.log" 2>/dev/null
 
 # 4) 启动看门狗，由它拉起并看护 daemon
 if command -v nohup >/dev/null 2>&1; then

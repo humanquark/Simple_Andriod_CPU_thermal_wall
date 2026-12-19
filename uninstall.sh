@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# thermal_wall uninstall v4.1.1
+# thermal_wall uninstall v4.2.0
 # 停止看门狗/守护，恢复 scaling_max_freq 到 ceiling（默认 cpuinfo_max），
 # 并把 sysfs 权限恢复为 0444（与系统默认一致）。
 
@@ -61,10 +61,14 @@ pkill -f "$DIR/thermal_watchdog.sh" 2>/dev/null
 sleep 1
 pkill -f "$DIR/thermal_daemon.sh" 2>/dev/null
 pkill -f "$DIR/web_server.sh" 2>/dev/null
+pkill -f "$DIR/thermal_test.sh" 2>/dev/null
+pkill -f "thermal_wall_stress" 2>/dev/null
 sleep 1
 pkill -9 -f "$DIR/thermal_watchdog.sh" 2>/dev/null
 pkill -9 -f "$DIR/thermal_daemon.sh" 2>/dev/null
 pkill -9 -f "$DIR/web_server.sh" 2>/dev/null
+pkill -9 -f "$DIR/thermal_test.sh" 2>/dev/null
+pkill -9 -f "thermal_wall_stress" 2>/dev/null
 
 # 等 daemon 真正退出，避免它在我们恢复频率后又写一次
 wait_gone "$DIR/thermal_daemon.sh" || true
@@ -98,5 +102,7 @@ for c in 0 6; do
     chmod 444 "$_node" 2>/dev/null
 done
 
-# 3) 清理状态
-rm -f "$PIDFILE" "$WDPID" "$STOP" "$DIR/state.json" "$DIR/daemon.log" 2>/dev/null
+# 3) 清理状态（包括自检、解锁/算法设置）
+rm -f "$PIDFILE" "$WDPID" "$STOP" "$DIR/state.json" "$DIR/daemon.log" \
+      "$DIR/test.json" "$DIR/test.status" "$DIR/test.pid" "$DIR/test_load.pid" "$DIR/test.log" \
+      "$DIR/unlock" "$DIR/algo" 2>/dev/null
