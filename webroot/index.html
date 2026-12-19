@@ -45,6 +45,11 @@
     --bg-2:#D3E3FD;
     --bg-3:#FFD8E4;
     --bg-4:#E6E0F8;
+    --chart-temp:#D95745;
+    --chart-freq:#3F7EDB;
+    --chart-wall:#C48612;
+    --chart-trip:#8A858E;
+    --chart-pred:#8E5CC7;
     --radius:28px;
   }
   html.dark{
@@ -86,6 +91,11 @@
     --bg-2:#16253A;
     --bg-3:#3A1E2E;
     --bg-4:#211D32;
+    --chart-temp:#FF8A7A;
+    --chart-freq:#79A9FF;
+    --chart-wall:#F0B35A;
+    --chart-trip:#AAA4B1;
+    --chart-pred:#C7A4FF;
   }
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   button{font:inherit;-webkit-appearance:none;appearance:none}
@@ -102,12 +112,24 @@
   }
   .bg{
     position:fixed;inset:0;z-index:-1;
+    transform:scale(1.04);
+    animation:bgDrift 26s ease-in-out infinite alternate;
+    will-change:transform;
     background:
       radial-gradient(38% 30% at 12% 8%, var(--bg-1) 0%, rgba(0,0,0,0) 70%),
       radial-gradient(42% 34% at 92% 12%, var(--bg-2) 0%, rgba(0,0,0,0) 70%),
       radial-gradient(48% 42% at 16% 96%, var(--bg-3) 0%, rgba(0,0,0,0) 70%),
       radial-gradient(42% 38% at 96% 92%, var(--bg-4) 0%, rgba(0,0,0,0) 70%),
       var(--bg-base);
+  }
+  @keyframes bgDrift{
+    0%{transform:translate3d(-1.6%,-1.1%,0) scale(1.035)}
+    35%{transform:translate3d(1.2%,-1.8%,0) scale(1.055)}
+    70%{transform:translate3d(1.7%,1.2%,0) scale(1.04)}
+    100%{transform:translate3d(-1.1%,1.6%,0) scale(1.065)}
+  }
+  @media (prefers-reduced-motion: reduce){
+    .bg{animation:none}
   }
   .wrap{
     max-width:560px;margin:0 auto;
@@ -221,6 +243,36 @@
   .test-metric{background:var(--cell-bg);border:1px solid var(--cell-border);border-radius:12px;padding:8px 10px}
   .test-metric .k{font-size:10.5px;color:var(--outline)}
   .test-metric .v{font-size:13px;font-weight:600;margin-top:2px;font-variant-numeric:tabular-nums}
+  .test-chart{position:relative;margin-top:12px;padding:10px 8px 4px;border-radius:16px;background:var(--panel-bg);border:1px solid var(--panel-border)}
+  .chart-legend{display:flex;flex-wrap:wrap;gap:6px 12px;padding:0 2px 4px;font-size:10.5px;color:var(--outline)}
+  .chart-legend span{display:inline-flex;align-items:center;white-space:nowrap}
+  .chart-legend i{display:inline-block;width:15px;height:0;border-top:2px solid currentColor;margin-right:5px;vertical-align:middle}
+  .chart-legend .lg-temp{color:var(--chart-temp)}
+  .chart-legend .lg-freq{color:var(--chart-freq)}
+  .chart-legend .lg-wall{color:var(--chart-wall)}
+  .chart-legend .lg-trip{color:var(--chart-trip)}
+  .chart-legend .lg-pred{color:var(--chart-pred)}
+  .chart-legend .lg-wall i,.chart-legend .lg-trip i,.chart-legend .lg-pred i{border-top-style:dashed}
+  .chart-svg{display:block;width:100%;height:auto;touch-action:pan-y}
+  .chart-empty{position:absolute;left:0;right:0;top:52%;text-align:center;font-size:11px;color:var(--outline);pointer-events:none;display:none}
+  .chart-empty.show{display:block}
+  .chart-svg .axis{stroke:var(--cell-border);stroke-width:1}
+  .chart-svg .grid{stroke:var(--cell-border);stroke-width:.6;stroke-dasharray:2 4}
+  .chart-svg .temp-line{fill:none;stroke:var(--chart-temp);stroke-width:1.9;stroke-linejoin:round;stroke-linecap:round}
+  .chart-svg .freq-line{fill:none;stroke:var(--chart-freq);stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
+  .chart-svg .wall-line{stroke:var(--chart-wall);stroke-width:1.2;stroke-dasharray:4 4}
+  .chart-svg .trip-line{stroke:var(--chart-trip);stroke-width:1.1;stroke-dasharray:2 4}
+  .chart-svg .pred-temp{fill:none;stroke:var(--chart-pred);stroke-width:1.4;stroke-dasharray:3 3;stroke-linejoin:round}
+  .chart-svg .pred-freq{fill:none;stroke:var(--chart-pred);stroke-width:1.2;stroke-dasharray:2 3;opacity:.8}
+  .chart-svg .tested-wall{stroke:var(--chart-wall);stroke-width:1;stroke-dasharray:1 4;opacity:.6}
+  .chart-svg text{fill:var(--outline);font-size:9px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}
+  .chart-svg .line-label{font-size:8.5px;fill:var(--outline)}
+  .adv-param{padding-top:13px;margin-top:13px;border-top:1px solid var(--cell-border)}
+  .adv-param:first-child{padding-top:0;margin-top:0;border-top:0}
+  .adv-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+  .adv-val{font-size:14px;font-weight:600;color:var(--primary);white-space:nowrap;font-variant-numeric:tabular-nums}
+  .adv-note{font-size:10.5px;line-height:1.55;color:var(--outline);margin-top:5px}
+  details.pid-details > summary .sub{font-weight:400;font-size:11px;color:var(--outline);margin-left:6px}
   .seg-btn:disabled,.switch input:disabled{cursor:default;opacity:.55}
   .icon-btn{
     width:40px;height:40px;flex:0 0 auto;
@@ -417,7 +469,7 @@
   </section>
 
   <section class="glass card" id="tuningCard">
-    <div class="card-title" style="margin-bottom:12px">采样与降频响应</div>
+    <div class="card-title" style="margin-bottom:12px">采样</div>
 
     <div class="tune-block">
       <div class="tune-head">
@@ -426,37 +478,99 @@
           <div class="card-sub">设置每次查询间隔（ms）；数值越小查询越频繁</div>
         </div>
         <label class="num-field">
-          <input type="number" id="intervalInput" min="100" max="10000" step="100" value="1000" inputmode="numeric" aria-label="温度查询间隔（毫秒）">
+          <input type="number" id="intervalInput" min="50" max="2000" step="50" value="1000" inputmode="numeric" aria-label="温度查询间隔（毫秒）">
           <span>ms</span>
         </label>
       </div>
-      <input type="range" id="intervalSlider" min="100" max="10000" step="100" value="1000" aria-label="温度查询间隔">
+      <input type="range" id="intervalSlider" min="50" max="2000" step="50" value="1000" aria-label="温度查询间隔">
       <div class="range-scale">
-        <span>100 ms</span>
+        <span>50 ms</span>
         <span id="intervalHint">1.0 s / 次</span>
-        <span>10000 ms</span>
+        <span>2000 ms</span>
       </div>
-      <div class="note">常规轮询间隔。接近温度墙或主频较高时会自动提升到 100ms；设置为很短的间隔会增加 CPU 查询开销。</div>
-    </div>
-
-    <div class="tune-block" style="padding-top:14px;border-top:1px solid var(--cell-border)">
-      <div class="tune-head">
-        <div>
-          <div class="card-title" style="font-size:13.5px">降频强度</div>
-          <div class="card-sub">影响温度墙以下的频率回落幅度</div>
-        </div>
-        <div class="tune-value"><span id="strengthVal">50</span>%</div>
-      </div>
-      <input type="range" id="strengthSlider" min="0" max="100" step="1" value="50" aria-label="降频强度">
-      <div class="range-scale">
-        <span>0 更晚/更浅</span>
-        <span>默认 50</span>
-        <span>100 更早/更深</span>
-      </div>
-      <button class="btn-ghost mini-btn" id="resetStrength" type="button">重置默认（50%）</button>
-      <div class="note">数值越高，频率越早、越深地下调，温度更稳但性能更低；数值越低则越晚、越浅。只影响温控曲线，不会改变硬墙，也不会覆盖系统 cooling 或安全墙。</div>
+      <div class="note">常规轮询间隔。接近温度墙或主频较高时会自动提速到 100ms；如果当前间隔本身更短，则保持更快的设置。50ms 会增加 CPU 查询开销。</div>
     </div>
   </section>
+
+  <details class="glass pid-details" id="pidDetails">
+    <summary>
+      <span>PID 高级参数<span class="sub">目标、增益、强度与时间</span></span>
+      <span class="chev" aria-hidden="true"></span>
+    </summary>
+    <div class="inner">
+      <div class="adv-param">
+        <div class="adv-head">
+          <div class="card-title" style="font-size:13.5px">PID 目标温度</div>
+          <div class="adv-val"><span id="targetVal">94</span>℃</div>
+        </div>
+        <input type="range" id="targetSlider" min="85" max="94" step="1" value="94" aria-label="PID 目标温度">
+        <div class="range-scale" id="targetScale"><span>墙下 10℃</span><span>默认 墙下 1℃</span></div>
+        <div class="adv-note">目标温度必须低于温度墙 1–10℃；目标以下 1℃ 请求满频，目标到墙之间开始回落。</div>
+      </div>
+
+      <div class="adv-param">
+        <div class="adv-head">
+          <div class="card-title" style="font-size:13.5px">P 增益</div>
+          <div class="adv-val"><span id="kpVal">120</span></div>
+        </div>
+        <input type="range" id="kpSlider" min="0" max="300" step="5" value="120" aria-label="P 增益">
+        <div class="range-scale"><span>0</span><span>默认 120</span><span>300</span></div>
+      </div>
+
+      <div class="adv-param">
+        <div class="adv-head">
+          <div class="card-title" style="font-size:13.5px">I 增益</div>
+          <div class="adv-val"><span id="kiVal">60</span></div>
+        </div>
+        <input type="range" id="kiSlider" min="0" max="200" step="5" value="60" aria-label="I 增益">
+        <div class="range-scale"><span>0</span><span>默认 60</span><span>200</span></div>
+      </div>
+
+      <div class="adv-param">
+        <div class="adv-head">
+          <div class="card-title" style="font-size:13.5px">D 增益</div>
+          <div class="adv-val"><span id="kdVal">60</span></div>
+        </div>
+        <input type="range" id="kdSlider" min="0" max="200" step="5" value="60" aria-label="D 增益">
+        <div class="range-scale"><span>0</span><span>默认 60</span><span>200</span></div>
+      </div>
+
+      <div class="adv-param">
+        <div class="adv-head">
+          <div class="card-title" style="font-size:13.5px">目标处基准输出</div>
+          <div class="adv-val"><span id="floorVal">60</span>%</div>
+        </div>
+        <input type="range" id="floorSlider" min="0" max="1000" step="10" value="600" aria-label="目标处基准输出">
+        <div class="range-scale"><span>0%</span><span>默认 60%</span><span>100%</span></div>
+        <div class="adv-note">PID 在目标温度处的基准频率比例；0% 更积极降频，100% 更保守。</div>
+      </div>
+
+      <div class="adv-param">
+        <div class="adv-head">
+          <div class="card-title" style="font-size:13.5px">降频强度</div>
+          <div class="adv-val"><span id="strengthVal">50</span>%</div>
+        </div>
+        <input type="range" id="strengthSlider" min="0" max="100" step="1" value="50" aria-label="降频强度">
+        <div class="range-scale"><span>0 更晚/更浅</span><span>默认 50</span><span>100 更早/更深</span></div>
+        <div class="adv-note">缩放温度墙以下的基准回落；不改变硬墙保护。</div>
+      </div>
+
+      <div class="adv-param">
+        <div class="adv-head">
+          <div class="card-title" style="font-size:13.5px">降频时间</div>
+          <div class="adv-val"><span id="timeVal">0</span>ms</div>
+        </div>
+        <input type="range" id="timeSlider" min="0" max="2000" step="50" value="0" aria-label="降频时间">
+        <div class="range-scale"><span>0 立即</span><span>默认 0</span><span>2000 平滑</span></div>
+        <div class="adv-note">PID 输出变化的时间常数；0 立即响应，越大降频/回升越平滑，但更慢。</div>
+      </div>
+
+      <div class="actions">
+        <button class="btn-ghost" id="resetPid" type="button">恢复 PID 默认</button>
+      </div>
+      <div class="note" style="margin-top:8px">P/I/D、目标温度和降频时间只影响 PID 算法；降频强度同时作用于旧版线性回退。不会覆盖系统 cooling 或安全墙。</div>
+    </div>
+  </details>
 
   <section class="glass card" id="testCard">
     <div class="card-head">
@@ -472,12 +586,17 @@
       <div class="test-meta" id="testMeta"></div>
       <div class="test-progress"><div class="test-progress-bar" id="testBar"></div></div>
     </div>
+    <div class="test-chart" id="testChartWrap">
+      <div class="chart-legend" id="testChartLegend"></div>
+      <svg id="testChart" class="chart-svg" viewBox="0 0 360 210" preserveAspectRatio="xMidYMid meet" role="img" aria-label="烤机温度与主频曲线"></svg>
+      <div class="chart-empty" id="testChartEmpty">烤机后显示温度与主频曲线；上方设置会联动墙线与预测</div>
+    </div>
     <div class="test-result" id="testResult"></div>
     <div class="actions">
       <button class="btn-ghost" id="testStop" type="button" style="display:none">停止测试</button>
       <button class="btn-ghost" id="copyTest" type="button">复制报告</button>
     </div>
-    <div class="note" style="margin-top:8px">烤机会让 CPU 短时满载、明显发热；加热阶段最多 15 秒、整体最多 30 秒，可随时停止；不设温度自动停载。测试启动的满载进程在结束后自动清理。</div>
+    <div class="note" style="margin-top:8px">测试会自动临时提升频率上限；若系统锁频导致提升无效，测试墙会临时降到 70℃ 以观察降频。加热阶段最多 15 秒、整体最多 30 秒，可随时停止；不设温度自动停载。测试结束自动恢复用户设置。</div>
   </section>
 
   <details class="glass" id="zonesDetails">
@@ -682,10 +801,15 @@
   var targetC = 94;
   var intervalMs = 1000;
   var strength = 50;
+  var timeMs = 0;
+  var kp = 120;
+  var ki = 60;
+  var kd = 60;
+  var floor = 600;
   var savedInterval = 1000;
-  var savedStrength = 50;
+  var savedPid = {margin:1, target:94, kp:120, ki:60, kd:60, floor:600, strength:50, time:0};
   var intervalBusy = false;
-  var strengthBusy = false;
+  var pidBusy = false;
   var intervalFocused = false;
   var wallOff = false;
   var boostOn = false;
@@ -697,6 +821,7 @@
   var testPollFails = 0;
   var testStatusLoading = false;
   var lastTest = null;
+  var lastLiveTest = null;
 
   function updateSliderUi(v, rel){
     v = Math.round(Number(v));
@@ -709,6 +834,7 @@
     if (algo === 'pid') {
       var tgt = v - margin;
       if (tgt < 0) tgt = 0;
+      targetC = tgt;
       $('scaleRelease').textContent = '满频 ' + Math.max(0, tgt - 1) + '℃';
       $('releaseSub').textContent = 'PID 目标 ' + tgt + '℃ · 硬墙 ' + v + '℃ · ' + Math.max(0, tgt - 1) + '℃ 以下请求满频';
     } else {
@@ -722,11 +848,175 @@
     if (pct > 100) pct = 100;
     slider.style.setProperty('--pct', pct + '%');
     if (!dragging) slider.value = String(v);
+    if (typeof syncTargetUi === 'function') syncTargetUi(v);
   }
 
   var intervalSlider = $('intervalSlider');
   var intervalInput = $('intervalInput');
+  var targetSlider = $('targetSlider');
+  var kpSlider = $('kpSlider');
+  var kiSlider = $('kiSlider');
+  var kdSlider = $('kdSlider');
+  var floorSlider = $('floorSlider');
   var strengthSlider = $('strengthSlider');
+  var timeSlider = $('timeSlider');
+
+  function clampNum(v, lo, hi, def){
+    v = Number(v);
+    if (!isFinite(v)) v = def;
+    if (v < lo) v = lo;
+    if (v > hi) v = hi;
+    return v;
+  }
+  function setRangeUi(el, v, lo, hi){
+    if (!el) return;
+    el.value = String(v);
+    var p = (hi > lo) ? (v - lo) / (hi - lo) * 100 : 0;
+    if (p < 0) p = 0;
+    if (p > 100) p = 100;
+    el.style.setProperty('--pct', p + '%');
+  }
+  function configWallNow(){
+    var w = Number(slider.value);
+    if (lastData && !dragging && !interacting) {
+      var x = Number(lastData.wall);
+      if (isFinite(x)) w = x;
+    }
+    if (!isFinite(w) || w <= 0) w = 95;
+    return w;
+  }
+  function syncTargetUi(wallOverride){
+    var w = (wallOverride !== undefined && isFinite(Number(wallOverride))) ? Number(wallOverride) : configWallNow();
+    w = Math.round(w);
+    var lo = Math.max(40, w - 10), hi = w - 1;
+    if (lo > hi) lo = hi;
+    if (!targetSlider) return;
+    targetSlider.min = String(lo);
+    targetSlider.max = String(hi);
+    targetC = clampNum(targetC, lo, hi, hi);
+    margin = w - targetC;
+    setRangeUi(targetSlider, targetC, lo, hi);
+    $('targetVal').textContent = String(targetC);
+    var sc = $('targetScale');
+    if (sc && sc.children.length >= 2) {
+      sc.children[0].textContent = lo + '℃';
+      sc.children[1].textContent = hi + '℃';
+    }
+  }
+  function syncPidUi(){
+    if (!targetSlider) return;
+    syncTargetUi(configWallNow());
+    kp = clampNum(kp, 0, 300, 120);
+    ki = clampNum(ki, 0, 200, 60);
+    kd = clampNum(kd, 0, 200, 60);
+    floor = clampNum(floor, 0, 1000, 600);
+    timeMs = clampNum(timeMs, 0, 2000, 0);
+    strength = clampNum(strength, 0, 100, 50);
+    setRangeUi(kpSlider, kp, 0, 300);
+    setRangeUi(kiSlider, ki, 0, 200);
+    setRangeUi(kdSlider, kd, 0, 200);
+    setRangeUi(floorSlider, floor, 0, 1000);
+    setRangeUi(strengthSlider, strength, 0, 100);
+    setRangeUi(timeSlider, timeMs, 0, 2000);
+    $('kpVal').textContent = String(Math.round(kp));
+    $('kiVal').textContent = String(Math.round(ki));
+    $('kdVal').textContent = String(Math.round(kd));
+    $('floorVal').textContent = String(Math.round(floor / 10));
+    $('strengthVal').textContent = String(Math.round(strength));
+    $('timeVal').textContent = String(Math.round(timeMs));
+  }
+  function savePidUi(){
+    savedPid = {margin:margin, target:targetC, kp:kp, ki:ki, kd:kd, floor:floor, strength:strength, time:timeMs};
+  }
+  function restorePidUi(){
+    margin = savedPid.margin;
+    targetC = savedPid.target;
+    kp = savedPid.kp;
+    ki = savedPid.ki;
+    kd = savedPid.kd;
+    floor = savedPid.floor;
+    strength = savedPid.strength;
+    timeMs = savedPid.time;
+    syncPidUi();
+    if (lastData) updateSliderUi(lastData.wall, lastData.release);
+    drawTestChart();
+  }
+  function pidName(key){
+    if (key === 'target') return '目标温度';
+    if (key === 'kp') return 'P 增益';
+    if (key === 'ki') return 'I 增益';
+    if (key === 'kd') return 'D 增益';
+    if (key === 'floor') return '基准输出';
+    if (key === 'strength') return '降频强度';
+    if (key === 'time') return '降频时间';
+    return 'PID 参数';
+  }
+  function applyPidResult(r, okMsg){
+    margin = Number(r.margin);
+    targetC = Number(r.target);
+    kp = Number(r.kp);
+    ki = Number(r.ki);
+    kd = Number(r.kd);
+    floor = Number(r.floor);
+    strength = Number(r.strength);
+    timeMs = Number(r.time_ms);
+    if (!isFinite(margin)) margin = savedPid.margin;
+    if (!isFinite(targetC)) targetC = savedPid.target;
+    if (!isFinite(kp)) kp = savedPid.kp;
+    if (!isFinite(ki)) ki = savedPid.ki;
+    if (!isFinite(kd)) kd = savedPid.kd;
+    if (!isFinite(floor)) floor = savedPid.floor;
+    if (!isFinite(strength)) strength = savedPid.strength;
+    if (!isFinite(timeMs)) timeMs = savedPid.time;
+    syncPidUi();
+    savePidUi();
+    if (lastData) updateSliderUi(lastData.wall, lastData.release);
+    drawTestChart();
+    if (okMsg) toast(okMsg);
+    setTimeout(refresh, 250);
+  }
+  function applyPid(key, v, label){
+    if (pidBusy) return;
+    pidBusy = true;
+    ctl('set-pid ' + key + ' ' + Math.round(Number(v)), 8000).then(function(out){
+      pidBusy = false;
+      var r = null;
+      try { r = JSON.parse(String(out).trim()); } catch(e) {}
+      if (r && r.ok) {
+        applyPidResult(r, (label || pidName(key)) + '已更新');
+      } else {
+        restorePidUi();
+        toast('设置失败' + (r && r.err ? ': ' + r.err : ''));
+        refresh();
+      }
+    }, function(err){
+      pidBusy = false;
+      restorePidUi();
+      toast('设置失败: ' + (err && err.message ? err.message : '命令错误'));
+      refresh();
+    });
+  }
+  function applyPidReset(){
+    if (pidBusy) return;
+    pidBusy = true;
+    ctl('reset-pid', 8000).then(function(out){
+      pidBusy = false;
+      var r = null;
+      try { r = JSON.parse(String(out).trim()); } catch(e) {}
+      if (r && r.ok) {
+        applyPidResult(r, 'PID 参数已恢复默认');
+      } else {
+        restorePidUi();
+        toast('恢复失败' + (r && r.err ? ': ' + r.err : ''));
+        refresh();
+      }
+    }, function(err){
+      pidBusy = false;
+      restorePidUi();
+      toast('恢复失败: ' + (err && err.message ? err.message : '命令错误'));
+      refresh();
+    });
+  }
 
   function fmtInterval(v){
     if (v < 1000) return v + ' ms / 次';
@@ -737,11 +1027,11 @@
   function updateIntervalUi(v, writeInput){
     v = Math.round(Number(v));
     if (!isFinite(v)) v = 1000;
-    if (v < 100) v = 100;
-    if (v > 10000) v = 10000;
+    if (v < 50) v = 50;
+    if (v > 2000) v = 2000;
     intervalMs = v;
     intervalSlider.value = String(v);
-    var p = (v - 100) / 9900 * 100;
+    var p = (v - 50) / 1950 * 100;
     if (p < 0) p = 0;
     if (p > 100) p = 100;
     intervalSlider.style.setProperty('--pct', p + '%');
@@ -749,22 +1039,11 @@
     if (writeInput !== false && !intervalFocused) intervalInput.value = String(v);
   }
 
-  function updateStrengthUi(v){
-    v = Math.round(Number(v));
-    if (!isFinite(v)) v = 50;
-    if (v < 0) v = 0;
-    if (v > 100) v = 100;
-    strength = v;
-    strengthSlider.value = String(v);
-    strengthSlider.style.setProperty('--pct', v + '%');
-    $('strengthVal').textContent = String(v);
-  }
-
   function applyInterval(v){
     v = Math.round(Number(v));
     if (!isFinite(v)) v = savedInterval;
-    if (v < 100) v = 100;
-    if (v > 10000) v = 10000;
+    if (v < 50) v = 50;
+    if (v > 2000) v = 2000;
     if (intervalBusy) return;
     intervalBusy = true;
     ctl('set-interval ' + v, 8000).then(function(out){
@@ -792,39 +1071,11 @@
     });
   }
 
-  function applyStrength(v){
-    v = Math.round(Number(v));
-    if (!isFinite(v)) v = savedStrength;
-    if (v < 0) v = 0;
-    if (v > 100) v = 100;
-    if (strengthBusy) return;
-    strengthBusy = true;
-    ctl('set-strength ' + v, 8000).then(function(out){
-      strengthBusy = false;
-      var r = null;
-      try { r = JSON.parse(String(out).trim()); } catch(e) {}
-      if (r && r.ok) {
-        updateStrengthUi(Number(r.strength));
-        savedStrength = strength;
-        toast('降频强度已设为 ' + strength + '%');
-        setTimeout(refresh, 250);
-      } else {
-        updateStrengthUi(savedStrength);
-        toast('设置失败' + (r && r.err ? ': ' + r.err : ''));
-        refresh();
-      }
-    }, function(err){
-      strengthBusy = false;
-      updateStrengthUi(savedStrength);
-      toast('设置失败: ' + (err && err.message ? err.message : '命令错误'));
-      refresh();
-    });
-  }
-
   slider.addEventListener('input', function(){
     dragging = true;
     interacting = true;
     updateSliderUi(slider.value);
+    drawTestChart();
   });
   slider.addEventListener('pointerdown', function(){ interacting = true; });
   slider.addEventListener('touchstart', function(){ interacting = true; }, {passive:true});
@@ -883,26 +1134,39 @@
     }
   });
 
-  strengthSlider.addEventListener('input', function(){
-    interacting = true;
-    updateStrengthUi(strengthSlider.value);
+  function bindPidSlider(el, key, onInput){
+    el.addEventListener('input', function(){
+      interacting = true;
+      onInput(clampNum(el.value, 0, 100000, 0));
+      syncPidUi();
+      drawTestChart();
+    });
+    el.addEventListener('pointerdown', function(){ interacting = true; });
+    el.addEventListener('touchstart', function(){ interacting = true; }, {passive:true});
+    el.addEventListener('pointerup', endSliderTouch);
+    el.addEventListener('pointercancel', endSliderTouch);
+    el.addEventListener('touchend', endSliderTouch);
+    el.addEventListener('touchcancel', endSliderTouch);
+    el.addEventListener('change', function(){
+      endSliderTouch();
+      var v = (key === 'target') ? targetC : clampNum(el.value, 0, 100000, 0);
+      applyPid(key, v);
+    });
+  }
+  bindPidSlider(kpSlider, 'kp', function(v){ kp = clampNum(v, 0, 300, 120); });
+  bindPidSlider(kiSlider, 'ki', function(v){ ki = clampNum(v, 0, 200, 60); });
+  bindPidSlider(kdSlider, 'kd', function(v){ kd = clampNum(v, 0, 200, 60); });
+  bindPidSlider(floorSlider, 'floor', function(v){ floor = clampNum(v, 0, 1000, 600); });
+  bindPidSlider(strengthSlider, 'strength', function(v){ strength = clampNum(v, 0, 100, 50); });
+  bindPidSlider(timeSlider, 'time', function(v){ timeMs = clampNum(v, 0, 2000, 0); });
+  bindPidSlider(targetSlider, 'target', function(v){
+    var w = configWallNow();
+    var lo = Math.max(40, w - 10), hi = w - 1;
+    targetC = clampNum(v, lo, hi, targetC);
+    margin = w - targetC;
+    updateSliderUi(w, lastData ? lastData.release : w - 10);
   });
-  strengthSlider.addEventListener('pointerdown', function(){ interacting = true; });
-  strengthSlider.addEventListener('touchstart', function(){ interacting = true; }, {passive:true});
-  strengthSlider.addEventListener('pointerup', endSliderTouch);
-  strengthSlider.addEventListener('pointercancel', endSliderTouch);
-  strengthSlider.addEventListener('touchend', endSliderTouch);
-  strengthSlider.addEventListener('touchcancel', endSliderTouch);
-  strengthSlider.addEventListener('change', function(){
-    endSliderTouch();
-    applyStrength(Number(strengthSlider.value));
-  });
-  $('resetStrength').addEventListener('click', function(){
-    interacting = true;
-    updateStrengthUi(50);
-    applyStrength(50);
-    endSliderTouch();
-  });
+  $('resetPid').addEventListener('click', function(){ applyPidReset(); });
 
   function applyWall(v){
     if (applying) return;
@@ -914,6 +1178,7 @@
       if (r && r.ok) {
         toast('温度墙已设为 ' + r.wall + '℃');
         updateSliderUi(r.wall, r.release);
+        drawTestChart();
         setTimeout(refresh, 300);
       } else {
         toast('设置失败' + (r && r.err ? ': ' + r.err : ''));
@@ -1063,6 +1328,7 @@
   function renderTestLive(st){
     if (!st) return;
     lastTest = null;
+    lastLiveTest = st;
     $('testLive').classList.add('show');
     $('testResult').classList.remove('show');
     $('testPhase').textContent = phaseLabel(st.phase);
@@ -1074,13 +1340,17 @@
     if (Number(st.crossed) === 1) meta += ' · 已越墙';
     if (Number(st.control_ms) >= 0) meta += ' · 降频 ' + st.control_ms + 'ms';
     if (Number(st.recover_ms) >= 0) meta += ' · 回墙 ' + st.recover_ms + 'ms';
+    if (Number(st.wall_reduced) === 1) meta += ' · 测试墙临时 70℃';
+    if (Number(st.boost_ok) === 1) meta += ' · 自动提速生效';
     $('testMeta').textContent = meta;
     var pct = Math.min(100, Math.round((isFinite(el) ? el : 0) / 15000 * 100));
     $('testBar').style.width = pct + '%';
+    drawTestChart();
   }
   function renderTestResult(st){
     if (!st) return;
     lastTest = st;
+    lastLiveTest = null;
     $('testLive').classList.remove('show');
     var verdict = st.verdict || 'error';
     var metrics = [];
@@ -1091,6 +1361,8 @@
     metrics.push(['回墙（带载）', fmtMs(st.recover_ms)]);
     if (Number(st.recover_after_stop_ms) >= 0) metrics.push(['回墙（停载后）', fmtMs(st.recover_after_stop_ms)]);
     if (st.algo) metrics.push(['算法', st.algo === 'pid' ? 'PID·AIMD' : '旧版线性']);
+    if (st.boost_ok !== null && st.boost_ok !== undefined) metrics.push(['自动提速', Number(st.boost_ok) ? '生效' : '被系统锁频']);
+    if (Number(st.wall_reduced) === 1) metrics.push(['测试墙', '临时 70℃']);
     if (st.cores) metrics.push(['负载核数', st.cores]);
     if (st.elapsed_ms !== null && st.elapsed_ms !== undefined) metrics.push(['耗时', (Number(st.elapsed_ms) / 1000).toFixed(1) + 's']);
     var html = '<div class="test-verdict ' + esc(verdict) + '">' + esc(verdictLabel(verdict)) + '</div>';
@@ -1104,6 +1376,7 @@
     html += '</div>';
     $('testResult').innerHTML = html;
     $('testResult').classList.add('show');
+    drawTestChart();
   }
   function stopTestPolling(){
     if (testPollTimer) {
@@ -1160,7 +1433,12 @@
         stopTestPolling();
         updateTestUi();
         if (st.verdict && st.verdict !== 'none') renderTestResult(st);
-        else { $('testLive').classList.remove('show'); $('testResult').classList.remove('show'); }
+        else {
+          lastTest = null; lastLiveTest = null;
+          $('testLive').classList.remove('show');
+          $('testResult').classList.remove('show');
+          drawTestChart();
+        }
       }
     }, function(err){
       testStatusLoading = false;
@@ -1179,6 +1457,7 @@
         testRunning = true;
         updateTestUi();
         lastTest = null;
+        lastLiveTest = null;
         $('testResult').classList.remove('show');
         $('testLive').classList.add('show');
         $('testPhase').textContent = '准备中';
@@ -1186,6 +1465,7 @@
         $('testMeta').textContent = '';
         $('testElapsed').textContent = '';
         $('testBar').style.width = '0%';
+        drawTestChart();
         startTestPoll();
       } else {
         var err = r && r.err;
@@ -1216,6 +1496,357 @@
     copyText('### test ###\n' + JSON.stringify(lastTest, null, 2),
              '已复制测试报告', '复制失败，请展开诊断数据手动复制');
   });
+
+  function chartNum(v, def){
+    v = Number(v);
+    return isFinite(v) ? v : def;
+  }
+  function chartSamples(st){
+    var arr = st && st.samples;
+    if (!Array.isArray(arr)) return [];
+    var out = [];
+    for (var i = 0; i < arr.length; i++) {
+      var a = arr[i];
+      if (!a || a.length < 6) continue;
+      var t = Number(a[0]);
+      if (!isFinite(t)) continue;
+      var temp = Number(a[1]);
+      var freq = Number(a[2]);
+      var wall = Number(a[3]);
+      var trip = Number(a[4]);
+      var load = Number(a[5]);
+      if (!isFinite(temp)) continue;
+      out.push({t:t/1000, temp:temp, freq:isFinite(freq)?freq:0, wall:isFinite(wall)?wall:0,
+                trip:isFinite(trip)?trip:0, load:load?1:0});
+    }
+    return out;
+  }
+  function chartMainCluster(st, samples){
+    var best = null;
+    if (lastData && Array.isArray(lastData.clusters)) {
+      for (var i = 0; i < lastData.clusters.length; i++) {
+        var c = lastData.clusters[i];
+        if (Number(c.abs_max) <= 0) continue;
+        if (!best || Number(c.abs_max) > Number(best.abs_max)) best = c;
+      }
+    }
+    if (best) {
+      return {abs:Number(best.abs_max), min:Number(best.min)||0, ceil:Number(best.base_ceil)||Number(best.abs_max)};
+    }
+    var mf = 0;
+    if (samples) for (var j = 0; j < samples.length; j++) if (samples[j].freq > mf) mf = samples[j].freq;
+    if (mf > 0) return {abs:mf, min:0, ceil:mf};
+    return null;
+  }
+  function chartCurrentWall(){
+    if (dragging) {
+      var dw = Number(slider.value);
+      if (isFinite(dw) && dw > 0) return dw;
+    }
+    if (lastData) {
+      var cw = Number(lastData.wall);
+      if (isFinite(cw) && cw > 0) return cw;
+    }
+    var sw = Number(slider.value);
+    return (isFinite(sw) && sw > 0) ? sw : 95;
+  }
+  function chartCurrentTrip(st, samples){
+    if (st) {
+      var t = Number(st.kernel_trip_c);
+      if (isFinite(t) && t > 0) return t;
+    }
+    if (lastData) {
+      var lt = Number(lastData.kernel_trip_c);
+      if (isFinite(lt) && lt > 0) return lt;
+    }
+    for (var i = samples.length - 1; i >= 0; i--) {
+      if (samples[i].trip > 0) return samples[i].trip;
+    }
+    return 0;
+  }
+  function chartSolve3(m, y){
+    var a = [[m[0][0],m[0][1],m[0][2],y[0]],[m[1][0],m[1][1],m[1][2],y[1]],[m[2][0],m[2][1],m[2][2],y[2]]];
+    for (var i = 0; i < 3; i++) {
+      var piv = i;
+      for (var r = i + 1; r < 3; r++) if (Math.abs(a[r][i]) > Math.abs(a[piv][i])) piv = r;
+      if (Math.abs(a[piv][i]) < 1e-12) return null;
+      var tmp = a[i]; a[i] = a[piv]; a[piv] = tmp;
+      for (var r2 = i + 1; r2 < 3; r2++) {
+        var f = a[r2][i] / a[i][i];
+        for (var c = i; c < 4; c++) a[r2][c] -= f * a[i][c];
+      }
+    }
+    var out = [0,0,0];
+    for (var k = 2; k >= 0; k--) {
+      var v = a[k][3];
+      for (var j = k + 1; j < 3; j++) v -= a[k][j] * out[j];
+      out[k] = v / a[k][k];
+    }
+    return out;
+  }
+  function fitPlant(samples, fmax){
+    if (!(fmax > 0)) return null;
+    var rows = [];
+    var prev = null;
+    for (var i = 0; i < samples.length; i++) {
+      var s = samples[i];
+      if (s.load !== 1 || !(s.freq > 0)) { prev = null; continue; }
+      if (prev) {
+        var dt = s.t - prev.t;
+        if (dt >= 0.05 && dt <= 2.0) {
+          var r = ((prev.freq + s.freq) / 2) / fmax;
+          var T = (prev.temp + s.temp) / 2;
+          var dy = (s.temp - prev.temp) / dt;
+          if (isFinite(r) && isFinite(T) && isFinite(dy)) rows.push({r:r, T:T, dy:dy});
+        }
+      }
+      prev = s;
+    }
+    if (rows.length < 4) return null;
+    var sr2=0, srT=0, sr=0, sT2=0, sT=0, sry=0, sTy=0, sy=0, n=rows.length;
+    for (var j = 0; j < rows.length; j++) {
+      var q = rows[j];
+      sr2 += q.r*q.r; srT += q.r*q.T; sr += q.r;
+      sT2 += q.T*q.T; sT += q.T; sry += q.r*q.dy; sTy += q.T*q.dy; sy += q.dy;
+    }
+    var sol = chartSolve3([[sr2,srT,sr],[srT,sT2,sT],[sr,sT,n]], [sry,sTy,sy]);
+    if (sol) {
+      var A=sol[0], B=sol[1], C=sol[2];
+      if (isFinite(A)&&isFinite(B)&&isFinite(C)&&B < -0.001&&B > -1&&A > 0&&A < 80) {
+        var eq1 = -(A + C) / B;
+        var eq0 = -C / B;
+        if (isFinite(eq1) && eq1 > 45 && eq1 < 160 && eq0 > -20 && eq0 < 80) {
+          return {A:A, B:B, C:C};
+        }
+      }
+    }
+    // 回归不稳时，固定热时间常数再拟合 A/C，至少提供稳定的预测方向。
+    var B2 = -0.075;
+    var sr2b=0, srb=0, syb=0, sryb=0;
+    for (var k = 0; k < rows.length; k++) {
+      var w = rows[k], yy = w.dy - B2 * w.T;
+      sr2b += w.r*w.r; srb += w.r; syb += yy; sryb += w.r*yy;
+    }
+    var den = n*sr2b - srb*srb;
+    if (Math.abs(den) < 1e-9) return null;
+    var A2 = (n*sryb - srb*syb) / den;
+    var C2 = (syb - A2*srb) / n;
+    if (!(A2 > 0 && A2 < 80)) return null;
+    var ee = -(A2 + C2) / B2;
+    if (!(isFinite(ee) && ee > 45 && ee < 160)) return null;
+    return {A:A2, B:B2, C:C2};
+  }
+  function buildPrediction(samples, settings, main){
+    if (!samples || samples.length < 4 || !main || !(main.abs > 0)) return null;
+    var load = [];
+    for (var i = 0; i < samples.length; i++) if (samples[i].load === 1) load.push(samples[i]);
+    if (load.length < 4) return null;
+    var start = load[0], endT = load[load.length - 1].t;
+    for (var j = 0; j < samples.length; j++) {
+      if (samples[j].t > start.t && samples[j].load === 0) { endT = samples[j].t; break; }
+    }
+    if (endT - start.t < 1) return null;
+    var model = fitPlant(samples, main.abs);
+    if (!model) return null;
+
+    var wall = settings.wall;
+    var margin = settings.margin;
+    var target = wall - margin;
+    var release = settings.release;
+    var fmin = main.min, ceil = settings.boost ? main.abs : main.ceil;
+    var temp = start.temp;
+    var tf = temp * 1000, slope = 0, bias = 0, applied = null;
+    var A = model.A, B = model.B, C = model.C;
+    var dtMs = 100, step = 0;
+    var predT = [], predF = [];
+
+    function simulatePid(rawC, dt){
+      var wallM = wall * 1000, targetM = target * 1000, relM = release * 1000;
+      var raw = rawC * 1000, t, out, outRaw, err, pterm, dterm, ki, delta, knee;
+      if (dt > 0) {
+        var nf = (raw > tf) ? (tf * 2 + raw) / 3 : (tf * 3 + raw) / 4;
+        var sr = (nf - tf) * 1000 / dt;
+        slope = (slope * 3 + Math.max(-100000, Math.min(100000, sr))) / 4;
+        tf = nf;
+      }
+      t = tf;
+      if (raw >= wallM) {
+        if (bias > 0) bias = bias * 7 / 8;
+        bias = Math.max(-300, Math.min(400, bias));
+        applied = 0;
+        return 0;
+      }
+      knee = targetM - 1000;
+      if (targetM <= relM) {
+        knee = targetM;
+        outRaw = (t <= targetM) ? 1000 : settings.floor * (wallM - t) / (wallM - targetM);
+      } else if (t <= knee) {
+        outRaw = 1000;
+      } else if (t <= targetM) {
+        outRaw = 1000 - (t - knee) * (1000 - settings.floor) / 1000;
+      } else {
+        outRaw = settings.floor * (wallM - t) / (wallM - targetM);
+      }
+      if (settings.strength !== 50) {
+        outRaw = 1000 - (1000 - outRaw) * (50 + settings.strength) / 100;
+        outRaw = Math.max(0, outRaw);
+      }
+      err = targetM - t;
+      if (err > 300 && bias < 0) bias = 0;
+      pterm = Math.max(-300, Math.min(300, err * settings.kp / 1000));
+      dterm = Math.max(-200, Math.min(200, -(slope * settings.kd / 1000)));
+      var outRaw2 = outRaw + pterm + dterm + bias;
+      out = Math.max(0, Math.min(1000, outRaw2));
+      if (err > 0) {
+        ki = settings.ki;
+        if (out < 1000 || outRaw2 < 1000) bias += ki * err / 1000 * dt / 1000;
+      } else if (err < 0) {
+        ki = settings.ki * 40 / 100;
+        if (out > 0 || outRaw2 > 0) bias += ki * err / 1000 * dt / 1000;
+      }
+      bias = Math.max(-300, Math.min(400, bias));
+      if (settings.time > 0 && applied !== null && dt > 0) {
+        out = (applied * settings.time + out * dt) / (settings.time + dt);
+        out = Math.max(0, Math.min(1000, out));
+      }
+      applied = out;
+      return out;
+    }
+    function simulateLegacy(rawC){
+      var pm;
+      if (wall <= release || rawC <= release) pm = 1000;
+      else if (rawC >= wall) pm = 0;
+      else pm = (wall - rawC) / (wall - release) * 1000;
+      if (rawC < wall && settings.strength !== 50) {
+        pm = 1000 - (1000 - pm) * (50 + settings.strength) / 100;
+      }
+      return Math.max(0, Math.min(1000, pm));
+    }
+
+    var maxSteps = Math.ceil((endT - start.t) / (dtMs / 1000));
+    for (var n = 0; n <= maxSteps; n++) {
+      var tSec = start.t + n * dtMs / 1000;
+      var pm = (settings.algo === 'legacy') ? simulateLegacy(temp) : simulatePid(temp, n === 0 ? 100 : dtMs);
+      var freq = fmin + (ceil - fmin) * pm / 1000;
+      var r = freq / main.abs;
+      var dy = A * r + B * temp + C;
+      if (n > 0) {
+        temp = Math.max(0, Math.min(200, temp + dy * (dtMs / 1000)));
+        if (n % 2 === 0 || n === maxSteps) {
+          predT.push([tSec, temp]);
+          predF.push([tSec, freq]);
+        }
+      }
+      step++;
+    }
+    return {temp:predT, freq:predF};
+  }
+  function chartPath(points, xfn, yfn){
+    if (!points || points.length < 2) return '';
+    var a = [];
+    for (var i = 0; i < points.length; i++) {
+      if (!isFinite(points[i][0]) || !isFinite(points[i][1])) continue;
+      a.push(xfn(points[i][0]).toFixed(2) + ',' + yfn(points[i][1]).toFixed(2));
+    }
+    return a.length >= 2 ? a.join(' ') : '';
+  }
+  function drawTestChart(){
+    var svg = $('testChart');
+    if (!svg) return;
+    var st = testRunning ? lastLiveTest : lastTest;
+    var samples = chartSamples(st);
+    var main = chartMainCluster(st, samples);
+    var wall = chartCurrentWall();
+    var trip = chartCurrentTrip(st, samples);
+    var testWall = (st && Number(st.wall) > 0) ? Number(st.wall) : 0;
+    var showTestWall = testWall > 0 && Math.abs(testWall - wall) >= 0.5;
+    var fmax = main ? main.abs : 0;
+    var maxSampleFreq = 0, maxTemp = 30, maxT = 10;
+    for (var i = 0; i < samples.length; i++) {
+      if (samples[i].freq > maxSampleFreq) maxSampleFreq = samples[i].freq;
+      if (samples[i].temp > maxTemp) maxTemp = samples[i].temp;
+      if (samples[i].t > maxT) maxT = samples[i].t;
+    }
+    var fTop = Math.max(fmax, maxSampleFreq, 1) / 1000000 * 1.06;
+    var tLo = 20, tHi = Math.max(110, Math.ceil((Math.max(maxTemp, wall, trip, 100) + 4) / 10) * 10);
+    var xMax = Math.max(4, Math.ceil(maxT + 0.5));
+    var W = 360, H = 210, L = 34, R = 42, T = 12, B = 24;
+    var pw = W - L - R, ph = H - T - B;
+    function X(t){ return L + Math.max(0, Math.min(xMax, t)) / xMax * pw; }
+    function YT(v){ return T + (tHi - v) / (tHi - tLo) * ph; }
+    function YF(f){ return T + (1 - Math.max(0, Math.min(fTop, f))) / fTop * ph; }
+    var a = [];
+    a.push('<line x1="'+L+'" y1="'+T+'" x2="'+L+'" y2="'+(H-B)+'" class="axis"/>');
+    a.push('<line x1="'+L+'" y1="'+(H-B)+'" x2="'+(W-R)+'" y2="'+(H-B)+'" class="axis"/>');
+    var tickTemps = [40,60,80,100];
+    for (var ti = 0; ti < tickTemps.length; ti++) {
+      var tv = tickTemps[ti];
+      if (tv < tLo || tv > tHi) continue;
+      var y = YT(tv);
+      a.push('<line x1="'+L+'" y1="'+y.toFixed(2)+'" x2="'+(W-R)+'" y2="'+y.toFixed(2)+'" class="grid"/>');
+      a.push('<text x="'+(L-5)+'" y="'+(y+3).toFixed(2)+'" text-anchor="end">'+tv+'</text>');
+    }
+    for (var xv = 0; xv <= 2; xv++) {
+      var tt = xMax * xv / 2;
+      var xx = X(tt);
+      a.push('<text x="'+xx.toFixed(2)+'" y="'+(H-8)+'" text-anchor="middle">'+(Math.round(tt*10)/10)+'s</text>');
+    }
+    a.push('<text x="'+(L-5)+'" y="'+(T+9)+'" text-anchor="end">℃</text>');
+    for (var fi = 0; fi <= 2; fi++) {
+      var fv = fTop * fi / 2;
+      var fy = YF(fv);
+      a.push('<text x="'+(W-R+5)+'" y="'+(fy+3).toFixed(2)+'" text-anchor="start">'+fv.toFixed(2)+'</text>');
+    }
+    a.push('<text x="'+(W-R+5)+'" y="'+(T+9)+'" text-anchor="start">GHz</text>');
+    a.push('<line x1="'+L+'" y1="'+YT(wall).toFixed(2)+'" x2="'+(W-R)+'" y2="'+YT(wall).toFixed(2)+'" class="wall-line"/>');
+    a.push('<text x="'+(W-R-2)+'" y="'+(YT(wall)-3).toFixed(2)+'" text-anchor="end" class="line-label">墙 '+Math.round(wall)+'℃</text>');
+    if (showTestWall) {
+      a.push('<line x1="'+L+'" y1="'+YT(testWall).toFixed(2)+'" x2="'+(W-R)+'" y2="'+YT(testWall).toFixed(2)+'" class="tested-wall"/>');
+      a.push('<text x="'+(L+3)+'" y="'+(YT(testWall)+11).toFixed(2)+'" class="line-label">测试墙 '+Math.round(testWall)+'℃</text>');
+    }
+    if (trip > 0) {
+      a.push('<line x1="'+L+'" y1="'+YT(trip).toFixed(2)+'" x2="'+(W-R)+'" y2="'+YT(trip).toFixed(2)+'" class="trip-line"/>');
+      a.push('<text x="'+(L+3)+'" y="'+(YT(trip)-3).toFixed(2)+'" class="line-label">内核降频 '+Math.round(trip)+'℃</text>');
+    }
+    var tempPts = [], freqPts = [];
+    for (var si = 0; si < samples.length; si++) {
+      tempPts.push([samples[si].t, samples[si].temp]);
+      freqPts.push([samples[si].t, samples[si].freq / 1000000]);
+    }
+    var tp = chartPath(tempPts, X, YT);
+    var fp = chartPath(freqPts, X, YF);
+    if (tp) a.push('<polyline points="'+tp+'" class="temp-line"/>');
+    if (fp) a.push('<polyline points="'+fp+'" class="freq-line"/>');
+
+    var pred = null;
+    if (samples.length > 0 && main) {
+      var rel = Number(lastData && lastData.release);
+      if (!isFinite(rel)) rel = wall - 10;
+      if (rel >= wall) rel = Math.max(40, wall - 10);
+      pred = buildPrediction(samples, {
+        wall:wall, margin:margin, release:rel, strength:strength, time:timeMs, kp:kp, ki:ki, kd:kd,
+        floor:floor, algo:algo, boost:true
+      }, main);
+    }
+    if (pred) {
+      var ptp = chartPath(pred.temp, X, YT);
+      var pfp = chartPath(pred.freq, X, function(f){ return YF(f / 1000000); });
+      if (ptp) a.push('<polyline points="'+ptp+'" class="pred-temp"/>');
+      if (pfp) a.push('<polyline points="'+pfp+'" class="pred-freq"/>');
+    }
+    svg.innerHTML = a.join('');
+    var empty = $('testChartEmpty');
+    if (empty) empty.classList.toggle('show', samples.length === 0);
+    var lg = $('testChartLegend');
+    if (lg) {
+      lg.innerHTML = '<span class="lg-temp"><i></i>温度</span>' +
+        '<span class="lg-freq"><i></i>主频</span>' +
+        '<span class="lg-wall"><i></i>模块墙</span>' +
+        (showTestWall ? '<span class="lg-wall"><i></i>测试墙</span>' : '') +
+        '<span class="lg-trip"><i></i>内核降频</span>' +
+        (pred ? '<span class="lg-pred"><i></i>预测（当前参数）</span>' : '');
+    }
+  }
 
   function renderZones(d){
     var zones = d.zones || [];
@@ -1332,6 +1963,8 @@
     var sysNote = '';
     if (wallOff) {
       sysNote = '本模块已停止调节；系统 cooling / msm_performance 及安全墙仍会独立生效。';
+    } else if (Number(d.test_boost) === 1) {
+      sysNote = '烤机测试自动提速中；测试结束自动恢复。若系统锁频，测试墙会临时降到 70℃。';
     } else if (boostOn) {
       sysNote = '高性能模式：请求各集群最高频率；温度墙仍会降频；系统 cooling / msm_performance 仍会独立限频。';
     } else if (sensor && Number(d.cool) === 1) {
@@ -1349,10 +1982,20 @@
     if (!isFinite(im)) im = (Number(d.interval) || 1) * 1000;
     savedInterval = im;
     if (!intervalBusy && !intervalFocused && !interacting) updateIntervalUi(im, true);
-    var sv = Number(d.strength);
-    if (!isFinite(sv)) sv = 50;
-    savedStrength = sv;
-    if (!strengthBusy && !interacting) updateStrengthUi(sv);
+    if (!pidBusy && !interacting) {
+      margin = Number(d.margin);
+      if (!isFinite(margin) || margin < 1) margin = 1;
+      targetC = Number(d.target);
+      if (!isFinite(targetC)) targetC = (Number(d.wall) || 95) - margin;
+      kp = Number(d.kp); if (!isFinite(kp)) kp = 120;
+      ki = Number(d.ki); if (!isFinite(ki)) ki = 60;
+      kd = Number(d.kd); if (!isFinite(kd)) kd = 60;
+      floor = Number(d.floor); if (!isFinite(floor)) floor = 600;
+      strength = Number(d.strength); if (!isFinite(strength)) strength = 50;
+      timeMs = Number(d.time_ms); if (!isFinite(timeMs)) timeMs = 0;
+      syncPidUi();
+      savePidUi();
+    }
 
     if (!dragging && !interacting) {
       updateSliderUi(d.wall, d.release);
@@ -1376,6 +2019,7 @@
       ' · 守护 ' + (d.daemon ? '运行中' : '未运行') +
       ' · 看门狗 ' + (d.watchdog ? '运行中' : '未运行');
     updateTestUi();
+    drawTestChart();
   }
 
   $('zonesDetails').addEventListener('toggle', function(){
@@ -1466,7 +2110,9 @@
 
   updateSliderUi(95);
   updateIntervalUi(1000);
-  updateStrengthUi(50);
+  syncPidUi();
+  savePidUi();
+  drawTestChart();
   updateTestUi();
   refresh();
   refreshTestStatus();
