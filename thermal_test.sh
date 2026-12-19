@@ -34,6 +34,7 @@ HOLD_MS=2500
 RECOVER_AFTER_STOP_MS=5000
 MAX_TOTAL_MS=30000
 STATUS_EVERY_MS=500
+TIME_PERIOD_MS=2000000000
 SAFETY_OVER_C=6
 SAFETY_ABS_C=103
 
@@ -100,7 +101,15 @@ uptime_ms() {
     esac
     norm_num "$sec"; sec=$OUT_NUM
     norm_num "$frac"; frac=$OUT_NUM
+    sec=$(( sec % 2000000 ))
     OUT_MS=$(( sec * 1000 + frac * 10 ))
+}
+
+# 两个 uptime 毫秒值的差（32 位取模回绕安全）
+ms_diff() {
+    local d=$(( $1 - $2 ))
+    [ "$d" -lt 0 ] && d=$(( d + TIME_PERIOD_MS ))
+    OUT_D=$d
 }
 
 read_cfg() {
@@ -324,7 +333,8 @@ fi
 while :; do
     uptime_ms
     NOW=$OUT_MS
-    ELAPSED_MS=$(( NOW - T_START ))
+    ms_diff "$NOW" "$T_START"
+    ELAPSED_MS=$OUT_D
 
     if ! read_temp_max; then
         READ_FAIL=1
@@ -364,21 +374,25 @@ while :; do
 
     if [ "$CROSSED" = 1 ] && [ "$CONTROL_MS" -lt 0 ] && [ "$STOPPED" = 0 ] && [ "$_ok" = 1 ]; then
         if [ "$MAX0" -le "$MIN0" ] && [ "$MAX6" -le "$MIN6" ]; then
-            CONTROL_MS=$(( NOW - CROSS_MS ))
+            ms_diff "$NOW" "$CROSS_MS"
+            CONTROL_MS=$OUT_D
             echo "control applied at ${CONTROL_MS}ms after crossing" >> "$LOG"
         fi
     fi
 
     if [ "$STOPPED" = 0 ] && [ "$CROSSED" = 1 ] && [ "$RECOVER_MS" -lt 0 ] && [ "$T_MC" -lt "$WALL_MC" ]; then
-        RECOVER_MS=$(( NOW - CROSS_MS ))
+        ms_diff "$NOW" "$CROSS_MS"
+        RECOVER_MS=$OUT_D
         echo "recovered under load at ${RECOVER_MS}ms after crossing" >> "$LOG"
     fi
 
     if [ "$STOPPED" = 1 ] && [ "$CROSSED" = 1 ] && [ "$RECOVER_STOP_MS" -lt 0 ] && [ "$T_MC" -lt "$WALL_MC" ]; then
-        RECOVER_STOP_MS=$(( NOW - STOP_MS ))
+        ms_diff "$NOW" "$STOP_MS"
+        RECOVER_STOP_MS=$OUT_D
     fi
 
-    if [ $(( NOW - LAST_STATUS_MS )) -ge "$STATUS_EVERY_MS" ]; then
+    ms_diff "$NOW" "$LAST_STATUS_MS"
+    if [ "$OUT_D" -ge "$STATUS_EVERY_MS" ]; then
         write_status
         LAST_STATUS_MS=$NOW
     fi
@@ -391,7 +405,8 @@ while :; do
         break
     fi
 
-    if [ "$STOPPED" = 0 ] && [ "$CROSSED" = 1 ] && [ $(( NOW - CROSS_MS )) -ge "$HOLD_MS" ]; then
+    ms_diff "$NOW" "$CROSS_MS"
+    if [ "$STOPPED" = 0 ] && [ "$CROSSED" = 1 ] && [ "$OUT_D" -ge "$HOLD_MS" ]; then
         stop_load
         STOPPED=1
         STOP_MS=$NOW
@@ -403,7 +418,8 @@ while :; do
         break
     fi
 
-    if [ "$STOPPED" = 1 ] && [ $(( NOW - STOP_MS )) -ge "$RECOVER_AFTER_STOP_MS" ]; then
+    ms_diff "$NOW" "$STOP_MS"
+    if [ "$STOPPED" = 1 ] && [ "$OUT_D" -ge "$RECOVER_AFTER_STOP_MS" ]; then
         break
     fi
 

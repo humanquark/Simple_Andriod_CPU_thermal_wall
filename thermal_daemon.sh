@@ -41,6 +41,7 @@ DEFAULT_PRIME_CEIL=4320000
 DEFAULT_SILVER_MIN=384000
 DEFAULT_PRIME_MIN=1017600
 REASSERT_SEC=30
+TIME_PERIOD_MS=2000000000
 FAST_BAND_C=10
 FAST_SLEEP=0.2
 DEFAULT_MARGIN_C=2
@@ -71,6 +72,8 @@ PREV_M6=""
 STATE_TS=0
 LAST_EVT_LOG=0
 LOG_CHECK_TS=0
+T0_MS=0
+PREV_ABS_MS=0
 ALGO_PREV=""
 CTRL_SIG_PREV=""
 BIAS=0
@@ -127,6 +130,8 @@ uptime_ms() {
     # 08 之类的两位小数不能直接进 $(( ))（会被当八进制），先归一化
     norm_num "$sec"; sec=$OUT_NUM
     norm_num "$frac"; frac=$OUT_NUM
+    # mksh 在 Android 上是 32 位算术：先对秒取模再转毫秒，避免 24 天后回绕溢出
+    sec=$(( sec % 2000000 ))
     OUT_MS=$(( sec * 1000 + frac * 10 ))
 }
 
@@ -265,52 +270,56 @@ read_algo() {
 
 # PID + AIMD（参考 TCP 拥塞控制 / BBR 的可持续速率估计）：
 # - P: 以旧版线性斜坡作为基准（离墙越近，基准越低）。
-# - I: 在 [墙值 - margin] 处学习"可持续频率"偏差 BIAS（单位 ppm，范围 -1e6..1e6）。
+# - I: 在 [墙值 - margin] 处学习"可持续频率"偏差 BIAS（归一化千分比，范围 -1000..1000）。
 #     低于目标时加性增大，高于目标时减小；输出饱和时做抗积分饱和。
 # - D: 用过滤后的温度斜率提前减小频率，抑制冲墙/振荡。
 # - 越墙（>= 墙值）：硬压到最低，并把正的 BIAS 乘性回退 7/8（AIMD 的乘性减）。
-# 输出为 0..1e6 的归一化频率，两个簇按各自 [min,ceil] 映射。
+# 输出为 0..1000 的归一化频率，两个簇按各自 [min,ceil] 映射。
+# 注意：Android mksh 算术是 32 位，所有乘法都控制在不溢出的范围（千分比而非百万分比）。
 pid_step() {
     local t_mc=$1 now_ms=$2 wall_c=$3 rel_c=$4 margin_c=$5
-    local wall_mc rel_mc target_mc band_c kp_ppm_c kd_permc ki_ppm_c
-    local err_mc base dterm out_raw out dt slope_raw delta
+    local wall_mc rel_mc target_mc band_c kp_pm_c kd_pm_c ki_pm_c
+    local err_mc base dterm out_raw out dt slope_raw delta tmp
 
     wall_mc=$(( wall_c * 1000 ))
     rel_mc=$(( rel_c * 1000 ))
     target_mc=$(( (wall_c - margin_c) * 1000 ))
     band_c=$(( wall_c - rel_c ))
     [ "$band_c" -lt 1 ] && band_c=1
-    kp_ppm_c=$(( 1000000 / band_c ))
-    kd_permc=$(( kp_ppm_c / 2000 ))
-    ki_ppm_c=$(( kp_ppm_c / 10 ))
+    kp_pm_c=$(( 1000 / band_c ))
+    kd_pm_c=$(( kp_pm_c / 2 ))
+    ki_pm_c=$(( kp_pm_c / 10 ))
 
     dt=0
     if [ -n "$PREV_MC" ]; then
         dt=$(( now_ms - PREV_MS ))
+        if [ "$dt" -lt 0 ]; then dt=$(( dt + TIME_PERIOD_MS )); fi
         [ "$dt" -lt 50 ] && dt=50
         [ "$dt" -gt 5000 ] && dt=5000
         slope_raw=$(( (t_mc - PREV_MC) * 1000 / dt ))
         SLOPE_F=$(( (SLOPE_F * 3 + slope_raw) / 4 ))
+        [ "$SLOPE_F" -gt 100000 ] && SLOPE_F=100000
+        [ "$SLOPE_F" -lt -100000 ] && SLOPE_F=-100000
     else
         SLOPE_F=0
     fi
 
     if [ "$t_mc" -le "$rel_mc" ]; then
-        base=1000000
+        base=1000
     elif [ "$t_mc" -ge "$wall_mc" ]; then
         base=0
     else
-        base=$(( (wall_mc - t_mc) * 1000000 / (wall_mc - rel_mc) ))
+        base=$(( (wall_mc - t_mc) * 1000 / (wall_mc - rel_mc) ))
     fi
 
-    dterm=$(( -(SLOPE_F * kd_permc) ))
-    [ "$dterm" -gt 250000 ] && dterm=250000
-    [ "$dterm" -lt -250000 ] && dterm=-250000
+    dterm=$(( -(SLOPE_F * kd_pm_c / 1000) ))
+    [ "$dterm" -gt 250 ] && dterm=250
+    [ "$dterm" -lt -250 ] && dterm=-250
     err_mc=$(( target_mc - t_mc ))
 
     out_raw=$(( base + BIAS + dterm ))
     out=$out_raw
-    [ "$out" -gt 1000000 ] && out=1000000
+    [ "$out" -gt 1000 ] && out=1000
     [ "$out" -lt 0 ] && out=0
 
     if [ "$t_mc" -ge "$wall_mc" ]; then
@@ -318,24 +327,25 @@ pid_step() {
         if [ "$BIAS" -gt 0 ]; then
             BIAS=$(( BIAS * 7 / 8 ))
         else
-            BIAS=$(( BIAS - 10000 ))
+            BIAS=$(( BIAS - 10 ))
         fi
     elif [ "$dt" -gt 0 ]; then
-        if [ "$out_raw" -ge 1000000 ] && [ "$err_mc" -gt 0 ]; then
+        if [ "$out_raw" -ge 1000 ] && [ "$err_mc" -gt 0 ]; then
             : # 上限饱和，不继续积分
         elif [ "$out_raw" -le 0 ] && [ "$err_mc" -lt 0 ]; then
             : # 下限饱和，不继续积分
         else
-            delta=$(( ki_ppm_c * err_mc * dt / 1000000 ))
+            tmp=$(( ki_pm_c * err_mc / 1000 ))
+            delta=$(( tmp * dt / 1000 ))
             BIAS=$(( BIAS + delta ))
         fi
     fi
-    [ "$BIAS" -gt 1000000 ] && BIAS=1000000
-    [ "$BIAS" -lt -1000000 ] && BIAS=-1000000
+    [ "$BIAS" -gt 1000 ] && BIAS=1000
+    [ "$BIAS" -lt -1000 ] && BIAS=-1000
 
     PREV_MC=$t_mc
     PREV_MS=$now_ms
-    OUT_PPM=$out
+    OUT_PM=$out
 }
 
 # 线性映射：t <= release -> ceil；t >= wall -> min；中间线性
@@ -477,13 +487,31 @@ load_min
 load_ceil
 load_tables
 uptime_ms
-TBL_TS=$(( OUT_MS / 1000 ))
+T0_MS=$OUT_MS
+PREV_ABS_MS=$OUT_MS
+TBL_TS=0
 scan_zones
 [ -z "$ZONES" ] && log_now "warning: no cpu-* thermal zone found under $SYS"
 
 while :; do
     uptime_ms
-    _now=$(( OUT_MS / 1000 ))
+    # /proc/uptime 毫秒是 32 位取模值；跨回绕时重置相对计时和控制器状态
+    if [ "$OUT_MS" -lt "$PREV_ABS_MS" ]; then
+        T0_MS=$OUT_MS
+        TBL_TS=0
+        STATE_TS=0
+        LOG_CHECK_TS=0
+        REQ_TS0=0
+        REQ_TS6=0
+        PREV_MS=0
+        PREV_MC=""
+        SLOPE_F=0
+        BIAS=0
+        log_now "uptime ms wrapped; timers/controller state reset"
+    fi
+    PREV_ABS_MS=$OUT_MS
+    _rel_ms=$(( OUT_MS - T0_MS ))
+    _now=$(( _rel_ms / 1000 ))
 
     load_cfg
     load_ceil
@@ -546,10 +574,13 @@ while :; do
             _raw0=$SILVER_CEIL
             _raw6=$PRIME_CEIL
         elif [ "$ALGO" = "pid" ]; then
-            pid_step "$_maxmc" "$OUT_MS" "$WALL_C" "$RELEASE_C" "$MARGIN_C"
-            _out0=$OUT_PPM
-            _raw0=$(( C0_MIN + (SILVER_CEIL - C0_MIN) * _out0 / 1000000 ))
-            _raw6=$(( C6_MIN + (PRIME_CEIL - C6_MIN) * _out0 / 1000000 ))
+            pid_step "$_maxmc" "$_rel_ms" "$WALL_C" "$RELEASE_C" "$MARGIN_C"
+            _out0=$OUT_PM
+            _r0=$(( SILVER_CEIL - C0_MIN ))
+            _r6=$(( PRIME_CEIL - C6_MIN ))
+            # 拆分乘法，避免 mksh 32 位溢出（等价于 range * out / 1000）
+            _raw0=$(( C0_MIN + (_r0 / 1000) * _out0 + ((_r0 % 1000) * _out0) / 1000 ))
+            _raw6=$(( C6_MIN + (_r6 / 1000) * _out0 + ((_r6 % 1000) * _out0) / 1000 ))
         else
             calc_freq "$_tc" "$SILVER_CEIL" "$C0_MIN" "$WALL_C" "$RELEASE_C"
             _raw0=$OUT_FREQ
