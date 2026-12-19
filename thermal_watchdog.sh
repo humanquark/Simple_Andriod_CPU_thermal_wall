@@ -16,7 +16,7 @@ WDPID="$DIR/watchdog.pid"
 STOP="$DIR/stop"
 LOG="$DIR/daemon.log"
 PREFLIGHT="$DIR/thermal_preflight.sh"
-PREFLIGHT_JSON="$DIR/preflight.json"
+PREFLIGHT_FILE="$DIR/preflight.json"
 MANUAL_FILE="$DIR/wall_manual"
 WALL_OFF="$DIR/wall_off"
 RECENT_FILE="$DIR/daemon_recent.log"
@@ -52,9 +52,9 @@ need_manual() {
 }
 
 run_preflight() {
-    local tmp="$PREFLIGHT_JSON.tmp" out="" safe=0
+    local tmp="$PREFLIGHT_FILE.tmp" out="" safe=0
     if [ ! -f "$PREFLIGHT" ]; then
-        [ -f "$PREFLIGHT_JSON" ] || : > "$PREFLIGHT_JSON" 2>/dev/null
+        [ -f "$PREFLIGHT_FILE" ] || : > "$PREFLIGHT_FILE" 2>/dev/null
         return 1
     fi
     if command -v timeout >/dev/null 2>&1; then
@@ -70,7 +70,9 @@ run_preflight() {
         out='{"version":"0.5.0-pre3","safe":0,"reason":"preflight_failed"}'
         safe=0
     fi
-    printf '%s\n' "$out" > "$tmp" 2>/dev/null && mv -f "$tmp" "$PREFLIGHT_JSON" 2>/dev/null
+    if [ -n "$out" ]; then
+        printf '%s\n' "$out" > "$tmp" 2>/dev/null && mv -f "$tmp" "$PREFLIGHT_FILE" 2>/dev/null
+    fi
     [ "$safe" = 1 ]
 }
 
