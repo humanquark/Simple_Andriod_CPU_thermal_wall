@@ -2397,6 +2397,9 @@
     if (govLocked) {
       sysNote = 'CPU governor 被外部锁定为 ' + (d.governor || 'powersave') + '；' + (sysNote || '');
     }
+    if (preflightReason === 'ok_fallback') {
+      sysNote = '预检使用了最小回退（完整预检失败，详情见诊断里的 preflight.stderr）；' + (sysNote || '');
+    }
     $('sysNote').textContent = sysNote;
 
     var im = Number(d.interval_ms);

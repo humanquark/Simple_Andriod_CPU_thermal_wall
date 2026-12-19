@@ -49,6 +49,14 @@
   `powersave` 时，最多尝试 3 次恢复正常 governor；若 min=max 被锁在固定频率，
   同时恢复到 cpuinfo 的 min/max 范围。安装和卸载路径也会做同样修复，避免卸载后
   仍被锁在最低频。该功能可在 WebUI 关闭（写入 `no_auto_gov` 标记）。
+- 0.5.1-pre1：修复 mksh shell 重定向错误无法被 `2>/dev/null` 抑制、进而把
+  `can't create scaling_max_freq: Permission denied` 写入 daemon.log 造成刷屏和
+  额外 I/O 的问题；写入失败改为 10 秒退避并使用子 shell 重定向抑制错误。
+- 0.5.1-pre1：完整预检失败时，对 Xiaomi/Redmi/POCO 与 OPPO/OnePlus/realme 等已知
+  目标设备族执行最小只读回退预检，避免直接落入 `preflight_failed` 待手动启用；
+  `preflight.stderr` 会保留给诊断。
+- 0.5.1-pre1：诊断新增 `/proc/loadavg`、`top`、`dumpsys cpuinfo` 与
+  `module process leftovers`，方便排查卸载后持续高占用到底来自哪个进程。
 - `cpu_therm` 等厂商加权/虚拟温区会优先作为 vendor 回退，不会和明确的
   `cpu-*` 物理温区混用；有物理 CPU 温区时不会被它阻断。
 - 内置烤机自检、看门狗、亮/暗主题、诊断数据和组件信息。

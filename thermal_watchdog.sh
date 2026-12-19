@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# userspace thermal wall watchdog v0.5.0-pre9
+# userspace thermal wall watchdog v0.5.1-pre1
 # 看护 thermal_daemon.sh：守护退出/被杀后自动重启。
 
 PATH=/system/bin:/system/xbin:/vendor/bin:/odm/bin:$PATH
@@ -11,6 +11,8 @@ case "$0" in
   *) MODDIR=$(pwd) ;;
 esac
 DIR="$MODDIR"
+SYS=${TW_SYS:-/sys}
+[ -f "$DIR/thermal_lib.sh" ] && . "$DIR/thermal_lib.sh"
 PIDFILE="$DIR/daemon.pid"
 WDPID="$DIR/watchdog.pid"
 STOP="$DIR/stop"
@@ -54,8 +56,29 @@ need_manual() {
     return 1
 }
 
+# 完整预检脚本失败时，对已知目标设备族做一个只读最小预检，避免 Redmi/OPPO
+# 设备因为脚本超时或外部命令异常而永久停在"待手动启用"。
+preflight_fallback() {
+    local _zones _kind
+    tw_detect_device
+    [ "$OUT_XRING" = "1" ] && return 1
+    case "$OUT_FAMILY" in
+        xiaomi|oplus) ;;
+        *) return 1 ;;
+    esac
+    tw_discover_clusters
+    tw_validate_clusters
+    [ "$CL_COUNT" -ge 1 ] && [ "$CL_COUNT" -le 4 ] || return 1
+    tw_scan_cpu_zones
+    [ -n "$CPU_ZONES" ] || return 1
+    _zones=$(printf '%s' "$CPU_ZONES" | wc -w)
+    _kind=${CPU_ZONE_KIND:-none}
+    printf '{"version":"0.5.1-pre1","safe":1,"reason":"ok_fallback","reason_detail":"full_preflight_failed","profile":"fallback_%s","profile_known":1,"cluster_count":%s,"zone_count":%s,"zone_kind":"%s","active_unknown_limiter":0,"unknown_zone_count":0,"unknown_zone_names":"","unexpected_zones":"","unexpected_cooling":"","unexpected_limiters":"","warnings":"full_preflight_failed; minimal_fallback","external_thermal":0,"external_names":"","active_cpu_cooling":"","existing_limit_detail":"","existing_limit_detail2":"","clusters":[],"zones":[],"cooling":[]}\n'         "$OUT_FAMILY" "$CL_COUNT" "$_zones" "$_kind"
+    return 0
+}
+
 run_preflight() {
-    local tmp="$PREFLIGHT_FILE.tmp" out="" safe=0 _try=1
+    local tmp="$PREFLIGHT_FILE.tmp" out="" safe=0 _try=1 _err="$DIR/preflight.stderr" _rc=0
     if [ ! -f "$PREFLIGHT" ]; then
         [ -f "$PREFLIGHT_FILE" ] || : > "$PREFLIGHT_FILE" 2>/dev/null
         return 1
@@ -64,25 +87,32 @@ run_preflight() {
     # 重试一次，避免把一次瞬时失败记成“预检失败”并让红米设备一直待手动启用。
     while [ "$_try" -le 2 ]; do
         if command -v timeout >/dev/null 2>&1; then
-            out=$(timeout 15 sh "$PREFLIGHT" 2>/dev/null)
+            out=$(timeout 15 sh "$PREFLIGHT" 2>"$_err")
+            _rc=$?
         else
-            out=$(sh "$PREFLIGHT" 2>/dev/null)
+            out=$(sh "$PREFLIGHT" 2>"$_err")
+            _rc=$?
         fi
         case "$out" in
-            '{'*) break ;;
+            *'"safe":1'*|*'"safe":0'*) break ;;
         esac
         out=""
         [ "$_try" -lt 2 ] && sleep 1
         _try=$(( _try + 1 ))
     done
+    if [ -z "$out" ]; then
+        out=$(preflight_fallback 2>/dev/null)
+        if [ -n "$out" ]; then
+            log_now "full preflight failed; minimal fallback accepted (rc=$_rc)"
+        else
+            out='{"version":"0.5.1-pre1","safe":0,"reason":"preflight_failed"}'
+            log_now "preflight failed rc=$_rc; see preflight.stderr"
+        fi
+    fi
     case "$out" in
         *'"safe":1'*) safe=1 ;;
         *) safe=0 ;;
     esac
-    if [ -z "$out" ]; then
-        out='{"version":"0.5.0-pre9","safe":0,"reason":"preflight_failed"}'
-        safe=0
-    fi
     if [ -n "$out" ]; then
         printf '%s\n' "$out" > "$tmp" 2>/dev/null && mv -f "$tmp" "$PREFLIGHT_FILE" 2>/dev/null
     fi
@@ -121,7 +151,7 @@ trap 'cleanup' EXIT
 trap 'exit 0' TERM INT HUP
 
 echo $$ > "$WDPID" 2>/dev/null
-log_now "watchdog started (v0.5.0-pre9) pid=$$"
+log_now "watchdog started (v0.5.1-pre1) pid=$$"
 
 # 预检只读 sysfs。未知温区/未知 cooling/已有外部限频时，先放一个墙关闭
 # 标记，让守护仍可启动做诊断，但不会在开机阶段写频率；用户可在 WebUI

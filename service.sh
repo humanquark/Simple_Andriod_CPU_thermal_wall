@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# userspace thermal wall service v0.5.0-pre9 — 开机启动看门狗
+# userspace thermal wall service v0.5.1-pre1 — 开机启动看门狗
 
 PATH=/system/bin:/system/xbin:/vendor/bin:/odm/bin:$PATH
 export PATH
@@ -109,7 +109,7 @@ rm -f "$PIDFILE" "$WDPID" "$STOP" "$DIR/web_server.sh" "$DIR/web_server.pid" "$D
       "$DIR/test.json" "$DIR/test.status" "$DIR/test.pid" "$DIR/test_load.pid" "$DIR/test.log" \
       "$DIR/zones.list" "$DIR/zones.kind" "$DIR/wake" "$DIR/test_boost" "$DIR/test_wall" \
       "$DIR/daemon_recent.log" "$DIR/startup_loop" "$DIR/daemon_exit" \
-      "$DIR/preflight.json.tmp" "$DIR/preflight-live.json.tmp" "$DIR/.preflight_ps.tmp" \
+      "$DIR/preflight.json.tmp" "$DIR/preflight-live.json.tmp" "$DIR/preflight.stderr" "$DIR/.preflight_ps.tmp" \
       "$DIR/.proc_thermal.tmp" "$DIR/.proc_all.tmp" 2>/dev/null
 if [ "$_stale_test" = 1 ]; then
     tw_release_all_max

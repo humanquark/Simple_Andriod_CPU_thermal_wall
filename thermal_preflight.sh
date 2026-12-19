@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# thermal_preflight.sh v0.5.0-pre9 — 保守硬件预检（只读）
+# thermal_preflight.sh v0.5.1-pre1 — 保守硬件预检（只读）
 #
 # 只读 sysfs / proc / getprop，不写任何 scaling、policy、cooling、thermal 节点。
 #
@@ -72,6 +72,19 @@ add_unexpected_limiter() {
 }
 
 tw_detect_profile
+tw_detect_device
+if [ "$OUT_XRING" = "1" ]; then
+    SAFE=0
+    REASON="unsupported_xring"
+    REASON_DETAIL="XRING SoC is not supported by this userspace thermal wall"
+fi
+if [ "$OUT_COMPAT" = "target" ]; then
+    TW_PROFILE_KNOWN=1
+    if [ "$TW_PROFILE_NAME" = "generic" ] || [ -z "$TW_PROFILE_NAME" ]; then
+        TW_PROFILE=$OUT_FAMILY
+        TW_PROFILE_NAME=$OUT_FAMILY
+    fi
+fi
 tw_discover_clusters
 tw_validate_clusters
 CL=$CL_COUNT
@@ -266,7 +279,7 @@ fi
 TS=$(date +%s 2>/dev/null)
 case "$TS" in ''|*[!0-9]*) TS=0 ;; esac
 
-printf '{"version":"0.5.0-pre9","ts":%s,"safe":%s,"reason":"%s","reason_detail":"%s","profile":"%s","profile_known":%s,"device":{"brand":"%s","model":"%s","soc":"%s"},"cluster_count":%s,"zone_count":%s,"zone_kind":"%s","active_unknown_limiter":%s,"unknown_zone_count":%s,"unknown_zone_names":"%s","unexpected_zones":"%s","unexpected_cooling":"%s","unexpected_limiters":"%s","warnings":"%s","external_thermal":%s,"external_names":"%s","active_cpu_cooling":"%s","existing_limit_detail":"%s","existing_limit_detail2":"%s","clusters":[%s],"zones":[%s],"cooling":[%s]}\n' \
+printf '{"version":"0.5.1-pre1","ts":%s,"safe":%s,"reason":"%s","reason_detail":"%s","profile":"%s","profile_known":%s,"device":{"brand":"%s","model":"%s","soc":"%s"},"cluster_count":%s,"zone_count":%s,"zone_kind":"%s","active_unknown_limiter":%s,"unknown_zone_count":%s,"unknown_zone_names":"%s","unexpected_zones":"%s","unexpected_cooling":"%s","unexpected_limiters":"%s","warnings":"%s","external_thermal":%s,"external_names":"%s","active_cpu_cooling":"%s","existing_limit_detail":"%s","existing_limit_detail2":"%s","clusters":[%s],"zones":[%s],"cooling":[%s]}\n' \
     "$TS" "$SAFE" "$REASON" "$REASON_DETAIL" "${TW_PROFILE_NAME:-generic}" "${TW_PROFILE_KNOWN:-0}" \
     "${TW_BRAND:-unknown}" "${TW_MODEL:-unknown}" "${TW_SOC:-unknown}" \
     "$CL" "$(printf '%s' "$CPU_ZONES" | wc -w)" "$ZONE_KIND" "${ACTIVE_UNKNOWN_LIMITER:-0}" \

@@ -72,3 +72,14 @@ CPU 频率通过标准 `cpufreq` 接口控制，CPU 结温从 `/sys/class/therma
 
 如果设备使用的是这些 SoC 但工作异常，请先查看 WebUI 的“温控组件与参数”和
 “诊断数据”，并在 GitHub Issue 中附上设备型号、SoC 和诊断结果。
+
+## 0.5.1-pre1
+
+- 修复 mksh 重定向错误刷屏：写入 `scaling_max_freq` 失败不再每轮刷
+  `Permission denied` 到 `daemon.log`；失败后 10 秒退避，后续用子 shell 抑制错误。
+- 完整预检失败时，对已知目标设备族做只读最小回退，减少 Redmi/OPPO 设备误入
+  `preflight_failed` 手动模式；同时保留 `preflight.stderr` 供诊断。
+- 诊断新增 loadavg / top / dumpsys cpuinfo / 模块残留进程，用于定位卸载后仍然
+  高占用的外部进程。
+- 使用更准确的 CPU trip 读取（优先 passive，跳过 critical/reset）与 CPU cooling
+  识别（含 Xiaomi `thermal-cpufreq-*`、MediaTek `mtk-cpufreq-*`）。

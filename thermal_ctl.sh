@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 用户态 CPU 温控墙 ctl v0.5.0-pre9 — WebUI 调用的查询/设置脚本
+# 用户态 CPU 温控墙 ctl v0.5.1-pre1 — WebUI 调用的查询/设置脚本
 # 用法:
 #   status | set <wall> | set-algo <pid|legacy> | set-boost <on|off>
 #   set-interval <ms> | set-pid <target|knee|kp|ki|kd|floor|strength|time> <value>
@@ -558,6 +558,26 @@ collect_compat_diag() {
     _w_now=0
     read_pid "$WDPID"
     pid_alive "$OUT_PID" "thermal_watchdog.sh" && _w_now=1
+    echo "cpu load:"
+    cat /proc/loadavg 2>/dev/null || echo "(none)"
+    echo "top cpu tasks:"
+    if command -v top >/dev/null 2>&1; then
+        if command -v timeout >/dev/null 2>&1; then
+            timeout 5 top -b -n 1 -m 12 2>/dev/null | head -n 20
+        else
+            top -b -n 1 -m 12 2>/dev/null | head -n 20
+        fi
+    else
+        echo "(top unavailable)"
+    fi
+    if command -v dumpsys >/dev/null 2>&1; then
+        echo "dumpsys cpuinfo (head):"
+        dumpsys cpuinfo 2>/dev/null | head -n 25
+    fi
+    echo "module process leftovers:"
+    ps -A -o PID,PPID,ARGS 2>/dev/null | \
+        grep -E 'thermal_(daemon|watchdog|test)\.sh|thermal_wall_stress|kernelink' | \
+        grep -v grep | head -n 20
     echo "summary: daemon=$_d_now watchdog=$_w_now daemon_exit=$DAEMON_EXIT_REASON preflight_safe=$PREFLIGHT_SAFE preflight_reason=$PREFLIGHT_REASON manual_enabled=$([ -e "$MANUAL_FILE" ] && echo 1 || echo 0) external_thermal=$PROC_EXTERNAL cpu_limit_detected=$CUR_OVER_REQUEST"
     echo "su_followup_candidates:"
     echo "  name=modules_command cat /proc/modules | grep -Ei \"thermal|cpufreq|perfservice|msm_performance|walt|metis\""
@@ -639,23 +659,8 @@ test_running() {
 
 # 系统 cpufreq cooling 是否处于激活状态
 cooling_limited() {
-    local c ty cs
-    for c in "$SYS"/class/thermal/cooling_device*; do
-        [ -d "$c" ] || continue
-        ty=""
-        IFS= read -r ty < "$c/type" 2>/dev/null
-        case "$ty" in
-            cpufreq-cpu*|cpu-cluster*)
-                cs=""
-                IFS= read -r cs < "$c/cur_state" 2>/dev/null
-                case "$cs" in
-                    ''|*[!0-9]*) ;;
-                    *) [ "$cs" -gt 0 ] && return 0 ;;
-                esac
-                ;;
-        esac
-    done
-    return 1
+    # 覆盖 cpufreq-cpu* / cpu-cluster* / thermal-cpufreq-* / mtk-cpufreq-* 等。
+    tw_cpu_cooling_limited
 }
 
 # 优先使用守护写下的 CPU 区列表（省掉每次 status 扫描全部热区 type）。
@@ -1213,6 +1218,12 @@ components)
     if [ -s "$PREFLIGHT_PATH" ]; then
         head -c 4000 "$PREFLIGHT_PATH" 2>/dev/null
         echo
+    else
+        echo "(none)"
+    fi
+    echo "preflight.stderr:"
+    if [ -s "$DIR/preflight.stderr" ]; then
+        tail -n 20 "$DIR/preflight.stderr" 2>/dev/null
     else
         echo "(none)"
     fi

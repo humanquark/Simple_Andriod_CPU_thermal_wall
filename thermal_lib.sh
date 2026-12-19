@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# thermal_lib.sh v0.5.0-pre9 — daemon / ctl / self-test 共用的硬件发现代码
+# thermal_lib.sh v0.5.1-pre1 — daemon / ctl / self-test 共用的硬件发现代码
 #
 # 目标：不再写死 cpu0/cpu6 与两簇。按内核实际暴露的 cpufreq policy 发现
 # 1..4 个 CPU 集群（欧加真常见 2/3/4 簇），按实际 thermal_zone 类型发现
@@ -105,7 +105,7 @@ tw_release_all_max() {
         tw_is_uint "$_abs" || continue
         [ "$_abs" -gt 0 ] || continue
         chmod 644 "$_node/scaling_max_freq" 2>/dev/null
-        echo "$_abs" > "$_node/scaling_max_freq" 2>/dev/null
+        ( echo "$_abs" > "$_node/scaling_max_freq" ) 2>/dev/null
     done
 }
 
@@ -124,6 +124,116 @@ tw_norm() {
         OUT_NUM=$_nn
     done
     [ -z "$OUT_NUM" ] && OUT_NUM=0
+}
+
+# 读取一个 Android property；TW_* 环境变量用于无 root 的仿真验证。
+tw_getprop() {
+    local _n=$1 _v=""
+    case "$_n" in
+        ro.product.brand) _v=${TW_BRAND:-} ;;
+        ro.product.manufacturer) _v=${TW_MANUFACTURER:-} ;;
+        ro.product.name) _v=${TW_PRODUCT:-} ;;
+        ro.product.model) _v=${TW_MODEL:-} ;;
+        ro.product.device) _v=${TW_DEVICE:-} ;;
+        ro.soc.model) _v=${TW_SOC:-} ;;
+        ro.soc.manufacturer) _v=${TW_SOC_MANUFACTURER:-} ;;
+        ro.board.platform) _v=${TW_BOARD_PLATFORM:-} ;;
+        ro.boot.hardware) _v=${TW_HARDWARE:-} ;;
+        ro.build.version.release) _v=${TW_ANDROID:-} ;;
+        ro.build.fingerprint) _v=${TW_FINGERPRINT:-} ;;
+        ro.build.version.incremental) _v=${TW_BUILD_INCREMENTAL:-} ;;
+        ro.miui.ui.version.name) _v=${TW_MIUI:-} ;;
+        ro.mi.os.version.name) _v=${TW_HYPEROS:-} ;;
+        ro.build.version.oplusrom) _v=${TW_OPLUS_ROM:-} ;;
+        ro.build.version.opporom) _v=${TW_OPLUS_ROM:-} ;;
+        ro.build.version.realme) _v=${TW_REALME_ROM:-} ;;
+        sys.boot_completed) _v=${TW_BOOT_COMPLETED:-} ;;
+    esac
+    if [ -z "$_v" ]; then
+        if command -v getprop >/dev/null 2>&1; then
+            _v=$(getprop "$_n" 2>/dev/null)
+        fi
+    fi
+    OUT_PROP=$_v
+}
+
+tw_lower() {
+    OUT_LOWER=$(printf '%s' "$1" | tr 'A-Z' 'a-z')
+}
+
+# 设备/厂商分类。结果：
+#   OUT_FAMILY=xiaomi|oplus|other
+#   OUT_XRING=0|1
+#   OUT_COMPAT=target|other|excluded
+#   OUT_CONTROL_ALLOWED=0|1
+tw_detect_device() {
+    local _brand _mfr _prod _model _device _soc _socmfr _board _hw _miui _hyper _oplus _realme _all
+    tw_getprop ro.product.brand; _brand=$OUT_PROP
+    tw_getprop ro.product.manufacturer; _mfr=$OUT_PROP
+    tw_getprop ro.product.name; _prod=$OUT_PROP
+    tw_getprop ro.product.model; _model=$OUT_PROP
+    tw_getprop ro.product.device; _device=$OUT_PROP
+    tw_getprop ro.soc.model; _soc=$OUT_PROP
+    tw_getprop ro.soc.manufacturer; _socmfr=$OUT_PROP
+    tw_getprop ro.board.platform; _board=$OUT_PROP
+    tw_getprop ro.boot.hardware; _hw=$OUT_PROP
+    tw_getprop ro.miui.ui.version.name; _miui=$OUT_PROP
+    tw_getprop ro.mi.os.version.name; _hyper=$OUT_PROP
+    tw_getprop ro.build.version.oplusrom; _oplus=$OUT_PROP
+    tw_getprop ro.build.version.realme; _realme=$OUT_PROP
+
+    OUT_BRAND=$_brand; OUT_MANUFACTURER=$_mfr; OUT_PRODUCT=$_prod; OUT_MODEL=$_model
+    OUT_DEVICE=$_device; OUT_SOC=$_soc; OUT_SOC_MANUFACTURER=$_socmfr
+    OUT_BOARD_PLATFORM=$_board; OUT_HARDWARE=$_hw
+
+    tw_lower "$_brand $_mfr $_prod"
+    _all=$OUT_LOWER
+    OUT_FAMILY=other
+    case "$_all" in
+        *xiaomi*|*redmi*|*poco*) OUT_FAMILY=xiaomi ;;
+        *oneplus*|*oppo*|*realme*|*oplus*) OUT_FAMILY=oplus ;;
+    esac
+    if [ "$OUT_FAMILY" = "other" ]; then
+        if [ -n "$_miui" ] || [ -n "$_hyper" ]; then OUT_FAMILY=xiaomi; fi
+    fi
+    if [ "$OUT_FAMILY" = "other" ]; then
+        if [ -n "$_oplus" ] || [ -n "$_realme" ]; then OUT_FAMILY=oplus; fi
+    fi
+
+    tw_lower "$_soc $_socmfr $_board $_hw $_model"
+    case "$OUT_LOWER" in
+        *xring*|*玄戒*) OUT_XRING=1 ;;
+        *) OUT_XRING=0 ;;
+    esac
+
+    if [ "$OUT_XRING" = 1 ]; then
+        OUT_COMPAT=excluded
+        OUT_CONTROL_ALLOWED=0
+    elif [ "$OUT_FAMILY" = "xiaomi" ] || [ "$OUT_FAMILY" = "oplus" ]; then
+        OUT_COMPAT=target
+        OUT_CONTROL_ALLOWED=1
+    else
+        OUT_COMPAT=other
+        OUT_CONTROL_ALLOWED=1
+    fi
+    return 0
+}
+
+tw_boot_completed() {
+    tw_getprop sys.boot_completed
+    [ "$OUT_PROP" = 1 ]
+}
+
+# 是否发现标准 CPU 温度区（含 MediaTek AP/CPU 名称）。
+tw_cpu_zone_match() {
+    tw_lower "$1"
+    case "$OUT_LOWER" in
+        cpuss*|gpu*|*gpu*|*volt*|*pmic*|*battery*|*vbat*|*charg*|*usb*|*wifi*|*modem*|*skin*|*quiet*|*conn*|*pa_therm*|*flash*)
+            return 1 ;;
+        cpu*|*cpu*|mtktscpu*|mtktsap*|*tscpu*|*tsap*|*ap-thermal*|*ap_thermal*)
+            return 0 ;;
+    esac
+    return 1
 }
 
 # 将 sysfs 的 cpulist（如 "0 1 2 3"、"0-3,6"）展开成空格分隔的 CPU 列表。
@@ -461,11 +571,13 @@ tw_read_cpu_temp() {
     return 0
 }
 
-# 读取所有已发现 CPU 温区的最低 trip 温度（整数℃）到 OUT_TRIP_C。
-# 这代表内核/系统自己开始参与降频的最早阈值；没有 trip 时 OUT_TRIP_C=0。
+# 读取 CPU 温区里“真正会由内核参与降频”的最低 trip（优先 passive）。
+# 跳过 critical/reset 等安全/重启 trip；无 passive 时回退到非 critical trip。
+# 输出 OUT_TRIP_C（整数℃）和 OUT_TRIP_KIND=passive|other。
 tw_read_kernel_trip_c() {
-    local _f _z _tf _v _best="" _c
+    local _f _z _tf _v _best_p="" _best_o="" _c _tty _lt
     OUT_TRIP_C=0
+    OUT_TRIP_KIND=none
     for _f in $CPU_ZONES; do
         _z=${_f%/temp}
         for _tf in "$_z"/trip_point_*_temp; do
@@ -474,19 +586,51 @@ tw_read_kernel_trip_c() {
             IFS= read -r _v < "$_tf" 2>/dev/null
             tw_to_mc "$_v" || continue
             _c=$(( OUT_MC / 1000 ))
-            [ "$_c" -gt 0 ] || continue
-            [ "$_c" -le 200 ] || continue
-            if [ -z "$_best" ] || [ "$_c" -lt "$_best" ]; then
-                _best=$_c
-            fi
+            _tty=""
+            IFS= read -r _tty < "${_tf%_temp}_type" 2>/dev/null
+            tw_lower "$_tty"; _lt=$OUT_LOWER
+            case "$_lt" in
+                *crit*|*reset*|*shutdown*) continue ;;
+                passive|*passive*)
+                    if [ -z "$_best_p" ] || [ "$_c" -lt "$_best_p" ]; then _best_p=$_c; fi
+                    ;;
+                *)
+                    if [ -z "$_best_o" ] || [ "$_c" -lt "$_best_o" ]; then _best_o=$_c; fi
+                    ;;
+            esac
         done
     done
-    if [ -n "$_best" ]; then
-        OUT_TRIP_C=$_best
-        return 0
+    if [ -n "$_best_p" ]; then
+        OUT_TRIP_C=$_best_p; OUT_TRIP_KIND=passive; return 0
+    fi
+    if [ -n "$_best_o" ]; then
+        OUT_TRIP_C=$_best_o; OUT_TRIP_KIND=other; return 0
     fi
     return 1
 }
+
+# CPU cooling 是否已激活（包含小米 thermal-cpufreq-* 与 MediaTek 常见名称）。
+tw_cpu_cooling_limited() {
+    local _c _ty _cs _lt
+    for _c in "$SYS"/class/thermal/cooling_device*; do
+        [ -d "$_c" ] || continue
+        _ty=""
+        IFS= read -r _ty < "$_c/type" 2>/dev/null
+        tw_lower "$_ty"; _lt=$OUT_LOWER
+        case "$_lt" in
+            cpufreq-cpu*|cpu-cluster*|thermal-cpufreq-*|mtk-cpufreq-*|mtk-cluster-*|cpu-hotplug*|cpu-isolate*|cpu-pause*) ;;
+            *) continue ;;
+        esac
+        _cs=""
+        IFS= read -r _cs < "$_c/cur_state" 2>/dev/null
+        case "$_cs" in
+            ''|*[!0-9]*) ;;
+            *) [ "$_cs" -gt 0 ] && return 0 ;;
+        esac
+    done
+    return 1
+}
+
 
 # 所有已发现集群的 governor 都是 powersave 时返回 0。
 tw_all_powersave() {
@@ -533,17 +677,17 @@ tw_repair_governor() {
                    tw_is_uint "$_imin" && tw_is_uint "$_imax" && [ "$_imin" -gt 0 ] && [ "$_imax" -gt 0 ]; then
                     if [ "$_min" -gt "$_imin" ]; then
                         chmod 644 "$_node/scaling_min_freq" 2>/dev/null
-                        echo "$_imin" > "$_node/scaling_min_freq" 2>/dev/null
+                        ( echo "$_imin" > "$_node/scaling_min_freq" ) 2>/dev/null
                         OUT_GOV_MIN=$(( OUT_GOV_MIN + 1 ))
                     fi
                     if [ "$_max" -lt "$_imax" ]; then
                         chmod 644 "$_node/scaling_max_freq" 2>/dev/null
-                        echo "$_imax" > "$_node/scaling_max_freq" 2>/dev/null
+                        ( echo "$_imax" > "$_node/scaling_max_freq" ) 2>/dev/null
                         OUT_GOV_MAX=$(( OUT_GOV_MAX + 1 ))
                     fi
                 fi
                 chmod 644 "$_node/scaling_governor" 2>/dev/null
-                echo "$_pick" > "$_node/scaling_governor" 2>/dev/null
+                ( echo "$_pick" > "$_node/scaling_governor" ) 2>/dev/null
                 IFS= read -r _gov < "$_node/scaling_governor" 2>/dev/null
                 if [ "$_gov" = "$_pick" ]; then
                     OUT_GOV_CHANGED=$(( OUT_GOV_CHANGED + 1 ))

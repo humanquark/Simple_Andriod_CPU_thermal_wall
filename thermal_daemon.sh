@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 用户态 CPU 温控墙 daemon v0.5.0-pre9
+# 用户态 CPU 温控墙 daemon v0.5.1-pre1
 #
 # 设计要点：
 # - 不再写死 cpu0/cpu6。按内核实际 cpufreq policy 发现 1..4 个集群，
@@ -65,6 +65,7 @@ CFG_RELOAD_MS=1000
 HARD_HYST_MC=500
 GOV_TRY_INTERVAL_MS=15000
 GOV_ATTEMPT_LIMIT=3
+WRITE_BACKOFF_SEC=10
 
 WALL_C=95
 RELEASE_C=85
@@ -119,6 +120,7 @@ HARD_LATCH=0
 AUTO_GOV=1
 GOV_LAST_TRY_MS=-100000
 GOV_ATTEMPTS=0
+WRITE_BACKOFF_UNTIL=0
 
 log_now() {
     printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" "$*" >> "$LOG" 2>/dev/null
@@ -488,14 +490,25 @@ apply_cluster() {
     fi
 
     if [ "$write" = 1 ]; then
-        # 热路径先直接写；只有失败（系统/厂商把节点重置为只读）时才 chmod 重试，
-        # 既避免每次写都 fork chmod 的开销，也避免 pre7 那种永久 Permission denied。
-        if ! echo "$target" > "$node/scaling_max_freq" 2>/dev/null; then
+        # 写入失败后退避，避免权限/SELinux 长期拒绝时每轮都重试并刷爆日志。
+        if [ "$now" -lt "$WRITE_BACKOFF_UNTIL" ]; then
+            OUT_REQ=$lastreq
+            OUT_TS=$lastts
+            return 0
+        fi
+        # mksh 的 shell 重定向错误不会被子 shell 内命令的 2>/dev/null 抑制，
+        # 必须把整条重定向放进子 shell 再重定向该子 shell 的 stderr。
+        if ! ( echo "$target" > "$node/scaling_max_freq" ) 2>/dev/null; then
             chmod 644 "$node/scaling_max_freq" 2>/dev/null
-            if ! echo "$target" > "$node/scaling_max_freq" 2>/dev/null; then
+            if ! ( echo "$target" > "$node/scaling_max_freq" ) 2>/dev/null; then
+                WRITE_BACKOFF_UNTIL=$(( now + WRITE_BACKOFF_SEC ))
                 log_event "${node%/cpufreq} 写入 $target 失败：节点不可写（系统权限/SELinux 限制）"
+                OUT_REQ=$lastreq
+                OUT_TS=$lastts
+                return 0
             fi
         fi
+        WRITE_BACKOFF_UNTIL=0
         new=""
         IFS= read -r new < "$node/scaling_max_freq" 2>/dev/null
         lastreq=$target
@@ -525,7 +538,7 @@ release_on_exit() {
         eval "_max=\$CL_MAX_$_i"
         if [ -e "$_node/scaling_max_freq" ] && is_uint "$_max" && [ "$_max" -gt 0 ]; then
             chmod 644 "$_node/scaling_max_freq" 2>/dev/null
-            echo "$_max" > "$_node/scaling_max_freq" 2>/dev/null
+            ( echo "$_max" > "$_node/scaling_max_freq" ) 2>/dev/null
         fi
         _i=$(( _i + 1 ))
     done
@@ -634,7 +647,7 @@ while [ "$_ci" -lt "$CL_COUNT" ]; do
     _ci=$(( _ci + 1 ))
 done
 
-log_now "daemon started (v0.5.0-pre9) pid=$$ sys=$SYS clusters=$CL_COUNT sensors=$(printf '%s' "$CPU_ZONES" | wc -w) kind=$CPU_ZONE_KIND interval_ms=$INTERVAL_MS margin=$MARGIN_C knee_margin=$KNEE_MARGIN_C strength=$STRENGTH time_ms=$TIME_MS"
+log_now "daemon started (v0.5.1-pre1) pid=$$ sys=$SYS clusters=$CL_COUNT sensors=$(printf '%s' "$CPU_ZONES" | wc -w) kind=$CPU_ZONE_KIND interval_ms=$INTERVAL_MS margin=$MARGIN_C knee_margin=$KNEE_MARGIN_C strength=$STRENGTH time_ms=$TIME_MS"
 rm -f "$DAEMON_EXIT_FILE" 2>/dev/null
 
 uptime_ms
