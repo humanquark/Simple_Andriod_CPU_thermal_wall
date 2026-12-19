@@ -156,6 +156,23 @@
   .badge.unknown{background:var(--surface-variant);color:var(--on-surface-variant)}
   .sysnote{font-size:11px;color:var(--outline);margin-top:10px;line-height:1.5}
   .mode-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  .tune-block{margin-top:14px}
+  .tune-block:first-of-type{margin-top:0}
+  .tune-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+  .tune-head > div:first-child{flex:1;min-width:0}
+  .tune-value{font-size:18px;font-weight:600;color:var(--primary);white-space:nowrap;font-variant-numeric:tabular-nums}
+  .num-field{
+    display:flex;align-items:center;gap:4px;flex:0 0 auto;
+    padding:5px 10px;border-radius:999px;
+    background:var(--cell-bg);border:1px solid var(--cell-border);
+  }
+  .num-field input{
+    width:58px;border:0;outline:none;background:transparent;padding:0;
+    color:var(--on-surface);font:600 13px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    text-align:right;-webkit-appearance:none;appearance:none;
+  }
+  .num-field span{font-size:11px;color:var(--outline)}
+  .mini-btn{flex:0 0 auto;padding:7px 11px;font-size:11.5px;margin-top:10px}
   .mode-warn{
     display:none;margin-top:12px;
     font-size:11.5px;line-height:1.6;color:var(--error);
@@ -310,6 +327,7 @@
     background:var(--ghost-bg);color:var(--primary);
     border-radius:999px;padding:9px 12px;font-size:12.5px;font-weight:600;
   }
+  .btn-ghost.mini-btn{flex:0 0 auto;padding:7px 11px;font-size:11.5px;margin-top:10px}
   .note{font-size:11px;color:var(--outline);line-height:1.6;padding:0 4px}
   .warn-bar{
     display:none;margin:0;
@@ -396,6 +414,48 @@
       </div>
     </div>
     <div class="note" style="margin-top:12px">高性能模式只把本模块自己的 max 请求抬到硬件上限，温控墙不会关闭；内核 cooling、msm_performance 等独立上限由系统保留。要关闭本模块温控墙，请点顶部状态徽章。</div>
+  </section>
+
+  <section class="glass card" id="tuningCard">
+    <div class="card-title" style="margin-bottom:12px">采样与降频响应</div>
+
+    <div class="tune-block">
+      <div class="tune-head">
+        <div>
+          <div class="card-title" style="font-size:13.5px">温度查询频率</div>
+          <div class="card-sub">设置每次查询间隔（ms）；数值越小查询越频繁</div>
+        </div>
+        <label class="num-field">
+          <input type="number" id="intervalInput" min="100" max="10000" step="100" value="1000" inputmode="numeric" aria-label="温度查询间隔（毫秒）">
+          <span>ms</span>
+        </label>
+      </div>
+      <input type="range" id="intervalSlider" min="100" max="10000" step="100" value="1000" aria-label="温度查询间隔">
+      <div class="range-scale">
+        <span>100 ms</span>
+        <span id="intervalHint">1.0 s / 次</span>
+        <span>10000 ms</span>
+      </div>
+      <div class="note">常规轮询间隔。接近温度墙或主频较高时会自动提升到 100ms；设置为很短的间隔会增加 CPU 查询开销。</div>
+    </div>
+
+    <div class="tune-block" style="padding-top:14px;border-top:1px solid var(--cell-border)">
+      <div class="tune-head">
+        <div>
+          <div class="card-title" style="font-size:13.5px">降频强度</div>
+          <div class="card-sub">影响温度墙以下的频率回落幅度</div>
+        </div>
+        <div class="tune-value"><span id="strengthVal">50</span>%</div>
+      </div>
+      <input type="range" id="strengthSlider" min="0" max="100" step="1" value="50" aria-label="降频强度">
+      <div class="range-scale">
+        <span>0 更晚/更浅</span>
+        <span>默认 50</span>
+        <span>100 更早/更深</span>
+      </div>
+      <button class="btn-ghost mini-btn" id="resetStrength" type="button">重置默认（50%）</button>
+      <div class="note">数值越高，频率越早、越深地下调，温度更稳但性能更低；数值越低则越晚、越浅。只影响温控曲线，不会改变硬墙，也不会覆盖系统 cooling 或安全墙。</div>
+    </div>
   </section>
 
   <section class="glass card" id="testCard">
@@ -619,7 +679,14 @@
   var applying = false;
   var algo = 'pid';
   var margin = 1;
-  var targetC = 93;
+  var targetC = 94;
+  var intervalMs = 1000;
+  var strength = 50;
+  var savedInterval = 1000;
+  var savedStrength = 50;
+  var intervalBusy = false;
+  var strengthBusy = false;
+  var intervalFocused = false;
   var wallOff = false;
   var boostOn = false;
   var boostBusy = false;
@@ -657,6 +724,103 @@
     if (!dragging) slider.value = String(v);
   }
 
+  var intervalSlider = $('intervalSlider');
+  var intervalInput = $('intervalInput');
+  var strengthSlider = $('strengthSlider');
+
+  function fmtInterval(v){
+    if (v < 1000) return v + ' ms / 次';
+    var s = v / 1000;
+    return (s % 1 === 0 ? s.toFixed(0) : s.toFixed(2).replace(/0+$/, '')) + ' s / 次';
+  }
+
+  function updateIntervalUi(v, writeInput){
+    v = Math.round(Number(v));
+    if (!isFinite(v)) v = 1000;
+    if (v < 100) v = 100;
+    if (v > 10000) v = 10000;
+    intervalMs = v;
+    intervalSlider.value = String(v);
+    var p = (v - 100) / 9900 * 100;
+    if (p < 0) p = 0;
+    if (p > 100) p = 100;
+    intervalSlider.style.setProperty('--pct', p + '%');
+    $('intervalHint').textContent = fmtInterval(v);
+    if (writeInput !== false && !intervalFocused) intervalInput.value = String(v);
+  }
+
+  function updateStrengthUi(v){
+    v = Math.round(Number(v));
+    if (!isFinite(v)) v = 50;
+    if (v < 0) v = 0;
+    if (v > 100) v = 100;
+    strength = v;
+    strengthSlider.value = String(v);
+    strengthSlider.style.setProperty('--pct', v + '%');
+    $('strengthVal').textContent = String(v);
+  }
+
+  function applyInterval(v){
+    v = Math.round(Number(v));
+    if (!isFinite(v)) v = savedInterval;
+    if (v < 100) v = 100;
+    if (v > 10000) v = 10000;
+    if (intervalBusy) return;
+    intervalBusy = true;
+    ctl('set-interval ' + v, 8000).then(function(out){
+      intervalBusy = false;
+      var r = null;
+      try { r = JSON.parse(String(out).trim()); } catch(e) {}
+      if (r && r.ok) {
+        intervalMs = Number(r.interval_ms) || v;
+        savedInterval = intervalMs;
+        updateIntervalUi(intervalMs, true);
+        toast('查询间隔已设为 ' + fmtInterval(intervalMs));
+        setTimeout(refresh, 250);
+      } else {
+        intervalInput.value = String(savedInterval);
+        updateIntervalUi(savedInterval, true);
+        toast('设置失败' + (r && r.err ? ': ' + r.err : ''));
+        refresh();
+      }
+    }, function(err){
+      intervalBusy = false;
+      intervalInput.value = String(savedInterval);
+      updateIntervalUi(savedInterval, true);
+      toast('设置失败: ' + (err && err.message ? err.message : '命令错误'));
+      refresh();
+    });
+  }
+
+  function applyStrength(v){
+    v = Math.round(Number(v));
+    if (!isFinite(v)) v = savedStrength;
+    if (v < 0) v = 0;
+    if (v > 100) v = 100;
+    if (strengthBusy) return;
+    strengthBusy = true;
+    ctl('set-strength ' + v, 8000).then(function(out){
+      strengthBusy = false;
+      var r = null;
+      try { r = JSON.parse(String(out).trim()); } catch(e) {}
+      if (r && r.ok) {
+        updateStrengthUi(Number(r.strength));
+        savedStrength = strength;
+        toast('降频强度已设为 ' + strength + '%');
+        setTimeout(refresh, 250);
+      } else {
+        updateStrengthUi(savedStrength);
+        toast('设置失败' + (r && r.err ? ': ' + r.err : ''));
+        refresh();
+      }
+    }, function(err){
+      strengthBusy = false;
+      updateStrengthUi(savedStrength);
+      toast('设置失败: ' + (err && err.message ? err.message : '命令错误'));
+      refresh();
+    });
+  }
+
   slider.addEventListener('input', function(){
     dragging = true;
     interacting = true;
@@ -678,6 +842,66 @@
   });
   $('applyBtn').addEventListener('click', function(){
     applyWall(Number(slider.value));
+  });
+
+  intervalSlider.addEventListener('input', function(){
+    interacting = true;
+    updateIntervalUi(intervalSlider.value, true);
+  });
+  intervalSlider.addEventListener('pointerdown', function(){ interacting = true; });
+  intervalSlider.addEventListener('touchstart', function(){ interacting = true; }, {passive:true});
+  intervalSlider.addEventListener('pointerup', endSliderTouch);
+  intervalSlider.addEventListener('pointercancel', endSliderTouch);
+  intervalSlider.addEventListener('touchend', endSliderTouch);
+  intervalSlider.addEventListener('touchcancel', endSliderTouch);
+  intervalSlider.addEventListener('change', function(){
+    endSliderTouch();
+    applyInterval(Number(intervalSlider.value));
+  });
+
+  intervalInput.addEventListener('focus', function(){
+    intervalFocused = true;
+    interacting = true;
+  });
+  intervalInput.addEventListener('input', function(){
+    if (intervalInput.value === '') return;
+    var iv = Number(intervalInput.value);
+    if (!isFinite(iv)) return;
+    updateIntervalUi(iv, false);
+  });
+  intervalInput.addEventListener('change', function(){
+    applyInterval(Number(intervalInput.value));
+  });
+  intervalInput.addEventListener('blur', function(){
+    intervalFocused = false;
+    setTimeout(function(){ interacting = false; }, 250);
+  });
+  intervalInput.addEventListener('keydown', function(e){
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      intervalInput.blur();
+    }
+  });
+
+  strengthSlider.addEventListener('input', function(){
+    interacting = true;
+    updateStrengthUi(strengthSlider.value);
+  });
+  strengthSlider.addEventListener('pointerdown', function(){ interacting = true; });
+  strengthSlider.addEventListener('touchstart', function(){ interacting = true; }, {passive:true});
+  strengthSlider.addEventListener('pointerup', endSliderTouch);
+  strengthSlider.addEventListener('pointercancel', endSliderTouch);
+  strengthSlider.addEventListener('touchend', endSliderTouch);
+  strengthSlider.addEventListener('touchcancel', endSliderTouch);
+  strengthSlider.addEventListener('change', function(){
+    endSliderTouch();
+    applyStrength(Number(strengthSlider.value));
+  });
+  $('resetStrength').addEventListener('click', function(){
+    interacting = true;
+    updateStrengthUi(50);
+    applyStrength(50);
+    endSliderTouch();
   });
 
   function applyWall(v){
@@ -1121,6 +1345,15 @@
     }
     $('sysNote').textContent = sysNote;
 
+    var im = Number(d.interval_ms);
+    if (!isFinite(im)) im = (Number(d.interval) || 1) * 1000;
+    savedInterval = im;
+    if (!intervalBusy && !intervalFocused && !interacting) updateIntervalUi(im, true);
+    var sv = Number(d.strength);
+    if (!isFinite(sv)) sv = 50;
+    savedStrength = sv;
+    if (!strengthBusy && !interacting) updateStrengthUi(sv);
+
     if (!dragging && !interacting) {
       updateSliderUi(d.wall, d.release);
     }
@@ -1232,6 +1465,8 @@
   } catch(e) {}
 
   updateSliderUi(95);
+  updateIntervalUi(1000);
+  updateStrengthUi(50);
   updateTestUi();
   refresh();
   refreshTestStatus();
