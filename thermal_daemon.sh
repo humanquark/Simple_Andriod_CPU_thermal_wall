@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 用户态 CPU 温控墙 daemon v0.5.0-pre4
+# 用户态 CPU 温控墙 daemon v0.5.0-pre5
 #
 # 设计要点：
 # - 不再写死 cpu0/cpu6。按内核实际 cpufreq policy 发现 1..4 个集群，
@@ -37,6 +37,7 @@ WAKE_FILE="$DIR/wake"
 TEST_BOOST_FILE="$DIR/test_boost"
 TEST_WALL_FILE="$DIR/test_wall"
 TEST_PID="$DIR/test.pid"
+DAEMON_EXIT_FILE="$DIR/daemon_exit"
 
 . "$DIR/thermal_lib.sh"
 
@@ -472,10 +473,15 @@ apply_cluster() {
         if ! is_uint "$new"; then
             log_event "${node%/cpufreq} 写入 $target 后读取失败"
         elif [ "$new" != "$target" ]; then
-            if [ "$new" = "$cur" ]; then
-                log_event "${node%/cpufreq} 请求 $target 后有效上限仍为 $new（系统 QoS/min 限制，非写失败）"
+            # 某些 vendor（如小米）在写入后短暂异步回落；先给系统 /
+            # 热控线程一个短暂回读窗口，避免把正常限频误记成写失败。
+            sleep 0.1
+            new=""
+            IFS= read -r new < "$node/scaling_max_freq" 2>/dev/null
+            if is_uint "$new" && [ "$new" = "$target" ]; then
+                log_now "${node%/cpufreq} 请求 $target 后在系统调度窗口内生效"
             else
-                log_event "${node%/cpufreq} 请求 $target 后有效上限为 $new（系统 QoS/min 限制）"
+                log_event "${node%/cpufreq} 请求 $target 后有效上限仍为 ${new:-?}（系统 QoS/min 或厂商调度限制，非写失败）"
             fi
         fi
     fi
@@ -486,7 +492,11 @@ apply_cluster() {
 cleanup_pid() {
     local p=""
     IFS= read -r p < "$PIDFILE" 2>/dev/null
-    if [ "$p" = "$$" ]; then rm -f "$PIDFILE" 2>/dev/null; fi
+    if [ "$p" = "$$" ]; then
+        printf 'stopped\n' > "$DAEMON_EXIT_FILE.tmp" 2>/dev/null && \
+            mv -f "$DAEMON_EXIT_FILE.tmp" "$DAEMON_EXIT_FILE" 2>/dev/null
+        rm -f "$PIDFILE" 2>/dev/null
+    fi
 }
 
 set_device_info() {
@@ -538,7 +548,7 @@ if [ -f "$PIDFILE" ]; then
 fi
 
 trap 'cleanup_pid' EXIT
-trap 'exit 0' TERM INT HUP
+trap 'printf "term\\n" > "$DAEMON_EXIT_FILE.tmp" 2>/dev/null; mv -f "$DAEMON_EXIT_FILE.tmp" "$DAEMON_EXIT_FILE" 2>/dev/null; exit 0' TERM INT HUP
 
 echo $$ > "$PIDFILE" 2>/dev/null
 set_device_info
@@ -548,7 +558,9 @@ tw_discover_clusters
 tw_validate_clusters
 if [ "$CL_COUNT" -eq 0 ]; then
     log_now "ERROR: no usable cpufreq cluster under $SYS; daemon idle"
-    while :; do sleep 30; done
+    printf 'no_cluster\n' > "$DAEMON_EXIT_FILE.tmp" 2>/dev/null && \
+        mv -f "$DAEMON_EXIT_FILE.tmp" "$DAEMON_EXIT_FILE" 2>/dev/null
+    exit 1
 fi
 
 read_algo
@@ -566,7 +578,8 @@ tw_load_ceilings "$CEIL_FILE"
 tw_scan_cpu_zones
 write_zone_cache
 
-log_now "daemon started (v0.5.0-pre4) pid=$$ sys=$SYS clusters=$CL_COUNT sensors=$(printf '%s' "$CPU_ZONES" | wc -w) kind=$CPU_ZONE_KIND interval_ms=$INTERVAL_MS strength=$STRENGTH time_ms=$TIME_MS"
+log_now "daemon started (v0.5.0-pre5) pid=$$ sys=$SYS clusters=$CL_COUNT sensors=$(printf '%s' "$CPU_ZONES" | wc -w) kind=$CPU_ZONE_KIND interval_ms=$INTERVAL_MS strength=$STRENGTH time_ms=$TIME_MS"
+rm -f "$DAEMON_EXIT_FILE" 2>/dev/null
 
 uptime_ms
 T0_MS=$OUT_MS

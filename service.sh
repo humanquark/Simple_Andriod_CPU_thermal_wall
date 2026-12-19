@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# userspace thermal wall service v0.5.0-pre4 — 开机启动看门狗
+# userspace thermal wall service v0.5.0-pre5 — 开机启动看门狗
 
 PATH=/system/bin:/system/xbin:/vendor/bin:/odm/bin:$PATH
 export PATH
@@ -69,7 +69,7 @@ sleep 1
 rm -f "$PIDFILE" "$WDPID" "$STOP" "$DIR/web_server.sh" "$DIR/web_server.pid" "$DIR/status.json" \
       "$DIR/test.json" "$DIR/test.status" "$DIR/test.pid" "$DIR/test_load.pid" "$DIR/test.log" \
       "$DIR/zones.list" "$DIR/zones.kind" "$DIR/wake" "$DIR/test_boost" "$DIR/test_wall" \
-      "$DIR/daemon_recent.log" "$DIR/startup_loop" 2>/dev/null
+      "$DIR/daemon_recent.log" "$DIR/startup_loop" "$DIR/daemon_exit" 2>/dev/null
 
 # v0.4.2 的 unlock 是“暂停温控墙”；v0.4.5 改为“高性能模式，墙继续生效”。
 # 升级后保留开关状态，但含义按 v0.4.5 执行。

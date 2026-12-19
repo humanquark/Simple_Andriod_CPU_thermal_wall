@@ -23,6 +23,7 @@ wall_manual
 preflight.json
 startup_loop
 daemon_recent.log
+daemon_exit
 test_load.pid
 test.log
 *.tmp

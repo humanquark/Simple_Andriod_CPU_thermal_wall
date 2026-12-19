@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# userspace thermal wall uninstall v0.5.0-pre4
+# userspace thermal wall uninstall v0.5.0-pre5
 # 停止看门狗/守护，把所有已发现集群的 scaling_max_freq 恢复到 cpuinfo_max，
 # 并把 sysfs 权限恢复为 0444（与系统默认一致）。
 
@@ -95,4 +95,4 @@ rm -f "$PIDFILE" "$WDPID" "$STOP" "$DIR/state.json" "$DIR/daemon.log" \
       "$DIR/test.json" "$DIR/test.status" "$DIR/test.pid" "$DIR/test_load.pid" "$DIR/test.log" \
       "$DIR/unlock" "$DIR/boost" "$DIR/wall_off" "$DIR/algo" "$DIR/device.info" \
       "$DIR/zones.list" "$DIR/zones.kind" "$DIR/wake" "$DIR/test_boost" "$DIR/test_wall" "$DIR/.v045" \
-      "$DIR/preflight.json" "$DIR/wall_manual" "$DIR/startup_loop" "$DIR/daemon_recent.log" 2>/dev/null
+      "$DIR/preflight.json" "$DIR/wall_manual" "$DIR/startup_loop" "$DIR/daemon_recent.log" "$DIR/daemon_exit" 2>/dev/null

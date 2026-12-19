@@ -40,9 +40,11 @@ CPU 频率通过标准 `cpufreq` 接口控制，CPU 结温从 `/sys/class/therma
   降频强度和烤机自检。
 - 其他平台：使用模拟 sysfs 覆盖 2/3 集群、4 集群、`cpu-0-0` 与
   `cpu-0-0-0` 温区命名、CPU 列表范围格式和 4 集群默认上限文件。
-- 0.5.0-pre4 模拟验证：SM7475（Redmi Note 12 Turbo）的 3 集群、14 个
+- 0.5.0-pre5 模拟验证：SM7475（Redmi Note 12 Turbo）的 3 集群、14 个
   `cpu-*`/`cpu_therm` 温区组合；`cpu_therm` 在存在物理温区时作为 vendor 候选排除。
-- 0.5.0-pre4 起增加只读开机预检：未知 CPU 温区命名、活跃 CPU cooling、外部
+- 0.5.0-pre5：看门狗不再用 5 秒 timeout 包围常驻守护，记录 `daemon_exit`；
+  模拟 Redmi Note 12 Turbo / SM7475 的 3 集群、13 个物理温区加 `cpu_therm`。
+- 0.5.0-pre5 起增加只读开机预检：未知 CPU 温区命名、活跃 CPU cooling、外部
   `mi_thermald`/`thermal-engine` 进程或已有低频率上限时，不会自动启用温度墙，
   由用户在 WebUI 确认并手动启用。
 - 机型表中的平台来自 OnePlusOSS 对应内核源码；具体地区型号以实际内核接口为准。

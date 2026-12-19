@@ -1,6 +1,6 @@
 id=thermal_wall_95
 name=用户态 CPU 温控墙 Simple_Andriod_CPU_thermal_wall
-version=0.5.0-pre4
-versionCode=54
+version=0.5.0-pre5
+versionCode=55
 author=Deepseek V4.1Flash, humanquark
 description=用户态 CPU 温控墙 + KernelSU WebUI。支持 OnePlus/OPPO/realme 骁龙 8 Gen1 及以上平台；未知温控逻辑开机不自动写频率、手动确认启用；PID 高级参数与降频强度/时间；烤机曲线与预测；50-2000ms 查询；看门狗、亮暗主题与可复制诊断。

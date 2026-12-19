@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 用户态 CPU 温控墙 ctl v0.5.0-pre4 — WebUI 调用的查询/设置脚本
+# 用户态 CPU 温控墙 ctl v0.5.0-pre5 — WebUI 调用的查询/设置脚本
 # 用法:
 #   status | set <wall> | set-algo <pid|legacy> | set-boost <on|off>
 #   set-interval <ms> | set-pid <target|kp|ki|kd|floor|strength|time> <value>
@@ -48,6 +48,7 @@ PREFLIGHT_PATH="$DIR/preflight.json"
 MANUAL_FILE="$DIR/wall_manual"
 RECENT_FILE="$DIR/daemon_recent.log"
 LOOP_FILE="$DIR/startup_loop"
+DAEMON_EXIT_FILE="$DIR/daemon_exit"
 
 . "$DIR/thermal_lib.sh"
 
@@ -106,6 +107,7 @@ PREFLIGHT_CURRENT_DETAIL=""
 PREFLIGHT_INPUT="missing"
 LAST_PREFLIGHT=""
 WATCHDOG_LOOP=0
+DAEMON_EXIT_REASON="none"
 PROC_EXTERNAL=0
 PROC_NAMES=""
 COMP_PROC_NAMES=""
@@ -363,6 +365,11 @@ read_preflight() {
 refresh_watchdog_state() {
     WATCHDOG_LOOP=0
     [ -e "$LOOP_FILE" ] && WATCHDOG_LOOP=1
+    DAEMON_EXIT_REASON="none"
+    if [ -s "$DAEMON_EXIT_FILE" ]; then
+        IFS= read -r DAEMON_EXIT_REASON < "$DAEMON_EXIT_FILE" 2>/dev/null || DAEMON_EXIT_REASON="unknown"
+        sanitize "$DAEMON_EXIT_REASON"; DAEMON_EXIT_REASON=$OUT_STR
+    fi
 }
 
 scan_external_thermal() {
@@ -636,8 +643,8 @@ status)
     [ "$WATCHDOG_LOOP" = 1 ] && _loop=1
     _state_out="$state"
     if [ "$WALL_OFF" = 1 ] && [ "$_manual" = 0 ]; then _state_out="manual"; fi
-    printf '{"ts":%s,"version":"%s","wall":%s,"wall_min":%s,"wall_max":%s,"release":%s,"interval":%s,"interval_ms":%s,"strength":%s,"time_ms":%s,"kp":%s,"ki":%s,"kd":%s,"floor":%s,"algo":"%s","margin":%s,"target":%s,"test_boost":%s,"test_wall":%s,"effective_wall":%s,"effective_target":%s,"boost":%s,"wall_off":%s,"manual_enabled":%s,"preflight":{"safe":%s,"reason":"%s","detail":"%s","ts":%s},"startup_loop":%s,"external_thermal":%s,"cpu_limit_detected":%s,"daemon":%s,"watchdog":%s,"sensor":%s,"sensor_kind":"%s","cool":%s,"cpu_temp":%s,"kernel_trip_c":%s,"state":"%s","device":{"soc":"%s","model":"%s","vendor":"%s","brand":"%s"},"props":{"soc":"%s","manufacturer":"%s","brand":"%s","model":"%s","incremental":"%s"},"clusters":[%s],"zones":[%s]}\n' \
-        "$now" "$VER" "$WALL_C" "$MIN_WALL" "$MAX_WALL" "$RELEASE_C" "$INTERVAL" "$INTERVAL_MS" "$STRENGTH" "$TIME_MS" "$KP" "$KI" "$KD" "$FLOOR" "$ALGO" "$MARGIN_C" "$TARGET_C" "$TEST_BOOST" "$TEST_WALL" "$_eff_wall" "$_eff_target" "$BOOST" "$WALL_OFF" "$_manual" "$PREFLIGHT_SAFE" "$PREFLIGHT_REASON" "$PREFLIGHT_DETAIL" "$LAST_PREFLIGHT" "$_loop" "$PROC_EXTERNAL" "$CUR_OVER_REQUEST" "$daemon" "$wd" "$_valid" "$CPU_ZONE_KIND" "$cool" "$tc" "$kernel_trip" "$_state_out" "$DEV_SOC" "$DEV_MODEL" "$DEV_VENDOR" "$DEV_BRAND" "$PROP_SOC" "$PROP_MANUFACTURER" "$PROP_BRAND" "$PROP_MODEL" "$PROP_INCREMENTAL" "$cjson" "$zjson"
+    printf '{"ts":%s,"version":"%s","wall":%s,"wall_min":%s,"wall_max":%s,"release":%s,"interval":%s,"interval_ms":%s,"strength":%s,"time_ms":%s,"kp":%s,"ki":%s,"kd":%s,"floor":%s,"algo":"%s","margin":%s,"target":%s,"test_boost":%s,"test_wall":%s,"effective_wall":%s,"effective_target":%s,"boost":%s,"wall_off":%s,"manual_enabled":%s,"preflight":{"safe":%s,"reason":"%s","detail":"%s","ts":%s},"startup_loop":%s,"daemon_exit":"%s","external_thermal":%s,"cpu_limit_detected":%s,"daemon":%s,"watchdog":%s,"sensor":%s,"sensor_kind":"%s","cool":%s,"cpu_temp":%s,"kernel_trip_c":%s,"state":"%s","device":{"soc":"%s","model":"%s","vendor":"%s","brand":"%s"},"props":{"soc":"%s","manufacturer":"%s","brand":"%s","model":"%s","incremental":"%s"},"clusters":[%s],"zones":[%s]}\n' \
+        "$now" "$VER" "$WALL_C" "$MIN_WALL" "$MAX_WALL" "$RELEASE_C" "$INTERVAL" "$INTERVAL_MS" "$STRENGTH" "$TIME_MS" "$KP" "$KI" "$KD" "$FLOOR" "$ALGO" "$MARGIN_C" "$TARGET_C" "$TEST_BOOST" "$TEST_WALL" "$_eff_wall" "$_eff_target" "$BOOST" "$WALL_OFF" "$_manual" "$PREFLIGHT_SAFE" "$PREFLIGHT_REASON" "$PREFLIGHT_DETAIL" "$LAST_PREFLIGHT" "$_loop" "$DAEMON_EXIT_REASON" "$PROC_EXTERNAL" "$CUR_OVER_REQUEST" "$daemon" "$wd" "$_valid" "$CPU_ZONE_KIND" "$cool" "$tc" "$kernel_trip" "$_state_out" "$DEV_SOC" "$DEV_MODEL" "$DEV_VENDOR" "$DEV_BRAND" "$PROP_SOC" "$PROP_MANUFACTURER" "$PROP_BRAND" "$PROP_MODEL" "$PROP_INCREMENTAL" "$cjson" "$zjson"
     ;;
 
 set)
@@ -934,7 +941,7 @@ components)
     scan_external_thermal
     echo "=== 用户态 CPU 温控墙 v$VER ==="
     echo "wall=$WALL_C release=$RELEASE_C margin=$MARGIN_C target=$TARGET_C strength=$STRENGTH time_ms=$TIME_MS kp=$KP ki=$KI kd=$KD floor=$FLOOR algo=$ALGO boost=$BOOST wall_off=$WALL_OFF interval_ms=$INTERVAL_MS test_boost=$TEST_BOOST test_wall=$TEST_WALL"
-    echo "manual_enabled=$([ -e "$MANUAL_FILE" ] && echo 1 || echo 0) preflight_safe=$PREFLIGHT_SAFE preflight_reason=$PREFLIGHT_REASON startup_loop=$WATCHDOG_LOOP external_thermal=$PROC_EXTERNAL cpu_limit_detected=$CUR_OVER_REQUEST"
+    echo "manual_enabled=$([ -e "$MANUAL_FILE" ] && echo 1 || echo 0) preflight_safe=$PREFLIGHT_SAFE preflight_reason=$PREFLIGHT_REASON startup_loop=$WATCHDOG_LOOP daemon_exit=$DAEMON_EXIT_REASON external_thermal=$PROC_EXTERNAL cpu_limit_detected=$CUR_OVER_REQUEST"
     echo "device=$DEV_SOC model=$DEV_MODEL vendor=$DEV_VENDOR brand=$DEV_BRAND clusters=$CL_COUNT zone_kind=$CPU_ZONE_KIND"
     echo "props: soc=$PROP_SOC manufacturer=$PROP_MANUFACTURER brand=$PROP_BRAND model=$PROP_MODEL incremental=$PROP_INCREMENTAL"
     echo "boot props: fingerprint=$PROP_BOOT_FINGERPRINT build_fingerprint=$PROP_BUILD_FINGERPRINT hardware=$PROP_BOOT_HARDWARE sku=$PROP_BOOT_SKU vendor_incremental=$PROP_VENDOR_INCREMENTAL"
@@ -1159,6 +1166,7 @@ diagnostics)
     fi
     if [ -e "$MANUAL_FILE" ]; then echo "manual_enabled=1 marker present; user confirmed safety mode."; fi
     if [ "$WATCHDOG_LOOP" = 1 ]; then echo "startup_loop=1 marker present; keep module wall_off and review daemon_recent.log/daemon.log before restart."; fi
+    if [ "$DAEMON_EXIT_REASON" != "none" ]; then echo "last_daemon_exit=$DAEMON_EXIT_REASON; if signal/timeout was used by watchdog, verify timeout is not wrapping the long-running daemon."; fi
     echo "next: compare props/kernel with preflight cluster paths, zone types/cooling and cluster max-request observations."
     ;;
 

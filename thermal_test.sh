@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# thermal_test.sh v0.5.0-pre4 — 内置简易烤机自检
+# thermal_test.sh v0.5.0-pre5 — 内置简易烤机自检
 # 由 WebUI 的 test-start 在后台启动；短时满载，测量：
 #   - 是否越过用户温度墙
 #   - 越墙后多久把有效 max 压到最低（控制响应，目标 500ms）
