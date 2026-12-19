@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# userspace thermal wall uninstall v0.5.0-pre7
+# userspace thermal wall uninstall v0.5.0-pre8
 # 目标：清理本模块和旧版本留下的一切运行状态，恢复所有 cpufreq policy 的
 # scaling_max_freq 到 cpuinfo_max_freq，并把节点权限恢复为系统默认 0444。
 #
@@ -99,7 +99,7 @@ rm -f "$PIDFILE" "$WDPID" "$STOP" "$DIR/state.json" "$DIR/daemon.log" \
       "$DIR/unlock" "$DIR/boost" "$DIR/wall_off" "$DIR/wall_off_user" "$DIR/wall_off_reason" \
       "$DIR/wall_manual" "$DIR/algo" "$DIR/device.info" "$DIR/config" "$DIR/ceilings" \
       "$DIR/zones.list" "$DIR/zones.kind" "$DIR/wake" "$DIR/test_boost" "$DIR/test_wall" \
-      "$DIR/.v045" "$DIR/.v0507" "$DIR/preflight.json" "$DIR/preflight-live.json" \
+      "$DIR/.v045" "$DIR/.v0507" "$DIR/.v0508" "$DIR/preflight.json" "$DIR/preflight-live.json" \
       "$DIR/preflight.json.tmp" "$DIR/preflight-live.json.tmp" "$DIR/startup_loop" \
       "$DIR/daemon_recent.log" "$DIR/daemon_exit" "$DIR/web_server.sh" "$DIR/web_server.pid" \
       "$DIR/status.json" "$DIR/state.json.tmp" "$DIR/.preflight_ps.tmp" \

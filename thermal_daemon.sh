@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 用户态 CPU 温控墙 daemon v0.5.0-pre7
+# 用户态 CPU 温控墙 daemon v0.5.0-pre8
 #
 # 设计要点：
 # - 不再写死 cpu0/cpu6。按内核实际 cpufreq policy 发现 1..4 个集群，
@@ -45,14 +45,14 @@ MIN_WALL=70
 MAX_WALL=105
 MIN_INTERVAL=1
 MAX_INTERVAL=10
-DEFAULT_MARGIN_C=5
-DEFAULT_KNEE_MARGIN_C=5
-DEFAULT_STRENGTH=50
-DEFAULT_TIME_MS=0
-DEFAULT_KP=120
-DEFAULT_KI=60
-DEFAULT_KD=60
-DEFAULT_FLOOR=600
+DEFAULT_MARGIN_C=6
+DEFAULT_KNEE_MARGIN_C=6
+DEFAULT_STRENGTH=35
+DEFAULT_TIME_MS=250
+DEFAULT_KP=90
+DEFAULT_KI=30
+DEFAULT_KD=40
+DEFAULT_FLOOR=700
 DEFAULT_INTERVAL_MS=1000
 MIN_INTERVAL_MS=50
 MAX_INTERVAL_MS=2000
@@ -62,6 +62,7 @@ FAST_BAND_C=8
 FAST_SLEEP=0.1
 FAST_HOLD_MS=1500
 CFG_RELOAD_MS=1000
+HARD_HYST_MC=500
 
 WALL_C=95
 RELEASE_C=85
@@ -112,6 +113,7 @@ T_FILT_MS=0
 APPLIED_PM=""
 FAST_UNTIL=0
 OFF_DONE=0
+HARD_LATCH=0
 
 log_now() {
     printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" "$*" >> "$LOG" 2>/dev/null
@@ -288,7 +290,8 @@ read_markers() {
     if [ "$TEST_BOOST" = 1 ] || [ "$TEST_WALL" -gt 0 ]; then
         local _tp=""
         [ -f "$TEST_PID" ] && IFS= read -r _tp < "$TEST_PID" 2>/dev/null
-        if ! is_uint "$_tp" || ! kill -0 "$_tp" 2>/dev/null; then
+        if ! is_uint "$_tp" || ! kill -0 "$_tp" 2>/dev/null || \
+           ! grep -aq -- "thermal_test.sh" "/proc/$_tp/cmdline" 2>/dev/null; then
             rm -f "$TEST_BOOST_FILE" "$TEST_WALL_FILE" 2>/dev/null
             TEST_BOOST=0
             TEST_WALL=0
@@ -298,10 +301,9 @@ read_markers() {
 }
 
 # 新控制律：
-# - 目标 = 墙值 - margin；在目标下方 1℃ 就恢复满输出，避免旧版从 release 一路
-#   线性掉到墙导致的中段频率过低。
-# - 目标处仍保留 60% 输出（SOFT_FLOOR），目标到墙之间再线性收到 0。
-# - 硬墙仍用原始温度判断，越墙立刻输出最低并乘性回退积分。
+# - 目标 = 墙值 - margin；满频阈值 = 目标 - knee_margin，默认间隔 6/6℃。
+# - 目标处保留可调的基准输出（默认 70%），目标到墙之间再线性收到 0。
+# - 硬墙用原始温度判断并带回差，越墙立刻输出最低并乘性回退积分。
 # - P 在目标附近纠偏，D 用滤波后的温度斜率提前降频，I 学习可持续频率偏差；
 #   低于目标时 I 增长更快，因此停载后回频更快。
 # 所有乘法限制在 32 位 mksh 的安全范围（归一化输出 0..1000）。
@@ -339,8 +341,13 @@ pid_step() {
     fi
     t=$T_FILT_MC
 
-    # 硬墙优先使用原始读数：传感器尖峰也立即压到最低
-    if [ "$raw_mc" -ge "$wall_mc" ]; then
+    # 硬墙带回差：越过墙后先保持最低输出，直到温度比墙低 0.5℃ 才释放，
+    # 避免温度在墙边抖动时频率在最低/最高之间反复跳变。
+    if [ "$HARD_LATCH" = 1 ]; then
+        if [ "$raw_mc" -le $(( wall_mc - HARD_HYST_MC )) ]; then HARD_LATCH=0; fi
+    fi
+    if [ "$raw_mc" -ge "$wall_mc" ]; then HARD_LATCH=1; fi
+    if [ "$HARD_LATCH" = 1 ]; then
         # 只对“正积分”做乘性回退。旧版在墙上一旦 BIAS 为负就每轮再减 10，
         # 高负载持续贴着墙时会把 BIAS 拧到 -1000，降温后要很久才回升——
         # 这正是“频率落过低 / 涨得慢”的主要来源之一。
@@ -516,6 +523,7 @@ cleanup_pid() {
     # 守护退出（关闭/更新/卸载）时归还本模块自己的 max 请求；即使进程被
     # 直接结束，下一次启动或 uninstall.sh 也会再次清理。
     release_on_exit
+    rm -f "$TEST_BOOST_FILE" "$TEST_WALL_FILE" 2>/dev/null
     IFS= read -r p < "$PIDFILE" 2>/dev/null
     if [ "$p" = "$$" ]; then
         printf 'stopped\n' > "$DAEMON_EXIT_FILE.tmp" 2>/dev/null && \
@@ -593,7 +601,9 @@ ALGO=$OUT_ALGO
 load_cfg
 
 if [ ! -f "$CFG" ]; then
-    printf 'WALL_C=95\nRELEASE_C=85\nINTERVAL=1\nINTERVAL_MS=1000\nMARGIN_C=%s\nKNEE_MARGIN_C=%s\nSTRENGTH=50\nTIME_MS=0\nKP=120\nKI=60\nKD=60\nFLOOR=600\n' "$DEFAULT_MARGIN_C" "$DEFAULT_KNEE_MARGIN_C" > "$CFG.tmp" 2>/dev/null && \
+    printf 'WALL_C=95\nRELEASE_C=85\nINTERVAL=1\nINTERVAL_MS=1000\nMARGIN_C=%s\nKNEE_MARGIN_C=%s\nSTRENGTH=%s\nTIME_MS=%s\nKP=%s\nKI=%s\nKD=%s\nFLOOR=%s\n' \
+        "$DEFAULT_MARGIN_C" "$DEFAULT_KNEE_MARGIN_C" "$DEFAULT_STRENGTH" "$DEFAULT_TIME_MS" \
+        "$DEFAULT_KP" "$DEFAULT_KI" "$DEFAULT_KD" "$DEFAULT_FLOOR" > "$CFG.tmp" 2>/dev/null && \
         mv -f "$CFG.tmp" "$CFG" 2>/dev/null
 fi
 if [ ! -f "$CEIL_FILE" ]; then
@@ -611,7 +621,7 @@ while [ "$_ci" -lt "$CL_COUNT" ]; do
     _ci=$(( _ci + 1 ))
 done
 
-log_now "daemon started (v0.5.0-pre7) pid=$$ sys=$SYS clusters=$CL_COUNT sensors=$(printf '%s' "$CPU_ZONES" | wc -w) kind=$CPU_ZONE_KIND interval_ms=$INTERVAL_MS margin=$MARGIN_C knee_margin=$KNEE_MARGIN_C strength=$STRENGTH time_ms=$TIME_MS"
+log_now "daemon started (v0.5.0-pre8) pid=$$ sys=$SYS clusters=$CL_COUNT sensors=$(printf '%s' "$CPU_ZONES" | wc -w) kind=$CPU_ZONE_KIND interval_ms=$INTERVAL_MS margin=$MARGIN_C knee_margin=$KNEE_MARGIN_C strength=$STRENGTH time_ms=$TIME_MS"
 rm -f "$DAEMON_EXIT_FILE" 2>/dev/null
 
 uptime_ms
@@ -641,8 +651,9 @@ while :; do
     if [ ! -d "$DIR" ]; then
         exit 0
     fi
-    if [ -e "$DIR/disable" ]; then
-        log_now "module disable marker detected; releasing max and exiting"
+    if [ -e "$DIR/disable" ] || [ -e "$DIR/remove" ]; then
+        log_now "module disable/remove marker detected; releasing max and exiting"
+        rm -f "$TEST_BOOST_FILE" "$TEST_WALL_FILE" 2>/dev/null
         exit 0
     fi
     if [ "$CFG_LAST_MS" -lt 0 ] || [ "$FORCE_CFG" = 1 ] || [ $(( _rel_ms - CFG_LAST_MS )) -ge "$CFG_RELOAD_MS" ]; then
@@ -676,6 +687,7 @@ while :; do
         APPLIED_PM=""
         FAST_UNTIL=0
         OFF_DONE=0
+        HARD_LATCH=0
         ALGO_PREV=$ALGO
         CTRL_SIG_PREV=$_sig
         log_now "control reset: algo=$ALGO wall=$RUN_WALL release=$RUN_RELEASE margin=$MARGIN_C knee_margin=$KNEE_MARGIN_C strength=$STRENGTH time_ms=$TIME_MS kp=$KP ki=$KI kd=$KD floor=$FLOOR boost=$BOOST_EFF wall_off=$WALL_OFF clusters=$CL_COUNT"
@@ -797,6 +809,7 @@ while :; do
         T_FILT_MC=""
         SLOPE_F=0
         APPLIED_PM=""
+        HARD_LATCH=0
     fi
 
     # 状态快照：只在状态/目标/有效上限变化时写，且状态变化或间隔>=10s

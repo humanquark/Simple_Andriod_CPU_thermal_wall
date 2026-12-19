@@ -507,19 +507,19 @@
         <div class="adv-param">
           <div class="adv-head">
             <div class="card-title" style="font-size:13.5px">PID 目标温度</div>
-            <div class="adv-val"><span id="targetVal">90</span>℃</div>
+            <div class="adv-val"><span id="targetVal">89</span>℃</div>
           </div>
-          <input type="range" id="targetSlider" min="85" max="94" step="1" value="90" aria-label="PID 目标温度">
-          <div class="range-scale" id="targetScale"><span>墙下 10℃</span><span>默认 墙下 5℃</span></div>
+          <input type="range" id="targetSlider" min="85" max="94" step="1" value="89" aria-label="PID 目标温度">
+          <div class="range-scale" id="targetScale"><span>墙下 10℃</span><span>默认 墙下 6℃</span></div>
           <div class="adv-note">PID 把温度拉向这里；温度高于目标后开始明显降频。</div>
         </div>
         <div class="adv-param">
           <div class="adv-head">
             <div class="card-title" style="font-size:13.5px">满频温度</div>
-            <div class="adv-val"><span id="kneeVal">85</span>℃</div>
+            <div class="adv-val"><span id="kneeVal">83</span>℃</div>
           </div>
-          <input type="range" id="kneeSlider" min="80" max="89" step="1" value="85" aria-label="满频温度">
-          <div class="range-scale" id="kneeScale"><span>目标下 20℃</span><span>默认 目标下 5℃</span></div>
+          <input type="range" id="kneeSlider" min="69" max="88" step="1" value="83" aria-label="满频温度">
+          <div class="range-scale" id="kneeScale"><span>目标下 20℃</span><span>默认 目标下 6℃</span></div>
           <div class="adv-note">低于该温度请求满频；它与目标温度的间隔决定降频开始前的平缓区。</div>
         </div>
         <div class="actions">
@@ -591,60 +591,60 @@
       <div class="adv-param">
         <div class="adv-head">
           <div class="card-title" style="font-size:13.5px">P 增益</div>
-          <div class="adv-val"><span id="kpVal">120</span></div>
+          <div class="adv-val"><span id="kpVal">90</span></div>
         </div>
-        <input type="range" id="kpSlider" min="0" max="300" step="5" value="120" aria-label="P 增益">
-        <div class="range-scale"><span>0</span><span>默认 120</span><span>300</span></div>
+        <input type="range" id="kpSlider" min="0" max="300" step="5" value="90" aria-label="P 增益">
+        <div class="range-scale"><span>0</span><span>默认 90</span><span>300</span></div>
         <div class="adv-note">比例增益：偏离目标越多，频率响应越强；过大会来回抖动。</div>
       </div>
 
       <div class="adv-param">
         <div class="adv-head">
           <div class="card-title" style="font-size:13.5px">I 增益</div>
-          <div class="adv-val"><span id="kiVal">60</span></div>
+          <div class="adv-val"><span id="kiVal">30</span></div>
         </div>
-        <input type="range" id="kiSlider" min="0" max="200" step="5" value="60" aria-label="I 增益">
-        <div class="range-scale"><span>0</span><span>默认 60</span><span>200</span></div>
+        <input type="range" id="kiSlider" min="0" max="200" step="5" value="30" aria-label="I 增益">
+        <div class="range-scale"><span>0</span><span>默认 30</span><span>200</span></div>
         <div class="adv-note">积分增益：消除长期温度偏差；过大容易在目标附近振荡。</div>
       </div>
 
       <div class="adv-param">
         <div class="adv-head">
           <div class="card-title" style="font-size:13.5px">D 增益</div>
-          <div class="adv-val"><span id="kdVal">60</span></div>
+          <div class="adv-val"><span id="kdVal">40</span></div>
         </div>
-        <input type="range" id="kdSlider" min="0" max="200" step="5" value="60" aria-label="D 增益">
-        <div class="range-scale"><span>0</span><span>默认 60</span><span>200</span></div>
+        <input type="range" id="kdSlider" min="0" max="200" step="5" value="40" aria-label="D 增益">
+        <div class="range-scale"><span>0</span><span>默认 40</span><span>200</span></div>
         <div class="adv-note">微分增益：按升温速度提前降频；过大对温度噪声更敏感。</div>
       </div>
 
       <div class="adv-param">
         <div class="adv-head">
           <div class="card-title" style="font-size:13.5px">目标处基准输出</div>
-          <div class="adv-val"><span id="floorVal">60</span>%</div>
+          <div class="adv-val"><span id="floorVal">70</span>%</div>
         </div>
-        <input type="range" id="floorSlider" min="0" max="1000" step="10" value="600" aria-label="目标处基准输出">
-        <div class="range-scale"><span>0%</span><span>默认 60%</span><span>100%</span></div>
+        <input type="range" id="floorSlider" min="0" max="1000" step="10" value="700" aria-label="目标处基准输出">
+        <div class="range-scale"><span>0%</span><span>默认 70%</span><span>100%</span></div>
         <div class="adv-note">PID 在目标温度处的基准频率比例；0% 更积极降频，100% 更保守。</div>
       </div>
 
       <div class="adv-param">
         <div class="adv-head">
           <div class="card-title" style="font-size:13.5px">降频强度</div>
-          <div class="adv-val"><span id="strengthVal">50</span>%</div>
+          <div class="adv-val"><span id="strengthVal">35</span>%</div>
         </div>
-        <input type="range" id="strengthSlider" min="0" max="100" step="1" value="50" aria-label="降频强度">
-        <div class="range-scale"><span>0 更晚/更浅</span><span>默认 50</span><span>100 更早/更深</span></div>
+        <input type="range" id="strengthSlider" min="0" max="100" step="1" value="35" aria-label="降频强度">
+        <div class="range-scale"><span>0 更晚/更浅</span><span>默认 35</span><span>100 更早/更深</span></div>
         <div class="adv-note">缩放温度墙以下的基准回落；不改变硬墙保护。</div>
       </div>
 
       <div class="adv-param">
         <div class="adv-head">
           <div class="card-title" style="font-size:13.5px">降频时间</div>
-          <div class="adv-val"><span id="timeVal">0</span>ms</div>
+          <div class="adv-val"><span id="timeVal">250</span>ms</div>
         </div>
-        <input type="range" id="timeSlider" min="0" max="2000" step="50" value="0" aria-label="降频时间">
-        <div class="range-scale"><span>0 立即</span><span>默认 0</span><span>2000 平滑</span></div>
+        <input type="range" id="timeSlider" min="0" max="2000" step="50" value="250" aria-label="降频时间">
+        <div class="range-scale"><span>0 立即</span><span>默认 250</span><span>2000 平滑</span></div>
         <div class="adv-note">PID 输出变化的时间常数；0 立即响应，越大降频/回升越平滑，但更慢。</div>
       </div>
 
@@ -882,10 +882,12 @@
   var fails = 0;
   var applying = false;
   var algo = 'pid';
-  var margin = 5;
-  var kneeMargin = 5;
-  var targetC = 90;
-  var kneeC = 85;
+  var DEFAULT_MARGIN = 6;
+  var DEFAULT_KNEE_MARGIN = 6;
+  var margin = DEFAULT_MARGIN;
+  var kneeMargin = DEFAULT_KNEE_MARGIN;
+  var targetC = 89;
+  var kneeC = 83;
   var intervalMs = 1000;
   var strength = 50;
   var timeMs = 0;
@@ -894,7 +896,7 @@
   var kd = 60;
   var floor = 600;
   var savedInterval = 1000;
-  var savedPid = {margin:5, kneeMargin:5, target:90, knee:85, kp:120, ki:60, kd:60, floor:600, strength:50, time:0};
+  var savedPid = {margin:6, kneeMargin:6, target:89, knee:83, kp:90, ki:30, kd:40, floor:700, strength:35, time:250};
   var intervalBusy = false;
   var pidBusy = false;
   var intervalFocused = false;
@@ -1010,7 +1012,7 @@
     updateTempStyles();
   }
   function tempsAreCustom(){
-    return Math.round(margin) !== 5 || Math.round(kneeMargin) !== 5;
+    return Math.round(margin) !== DEFAULT_MARGIN || Math.round(kneeMargin) !== DEFAULT_KNEE_MARGIN;
   }
   function updateTempStyles(){
     var custom = tempsAreCustom();
@@ -1024,12 +1026,12 @@
   function syncPidUi(){
     if (!targetSlider) return;
     syncTargetUi(configWallNow());
-    kp = clampNum(kp, 0, 300, 120);
-    ki = clampNum(ki, 0, 200, 60);
-    kd = clampNum(kd, 0, 200, 60);
-    floor = clampNum(floor, 0, 1000, 600);
-    timeMs = clampNum(timeMs, 0, 2000, 0);
-    strength = clampNum(strength, 0, 100, 50);
+    kp = clampNum(kp, 0, 300, 90);
+    ki = clampNum(ki, 0, 200, 30);
+    kd = clampNum(kd, 0, 200, 40);
+    floor = clampNum(floor, 0, 1000, 700);
+    timeMs = clampNum(timeMs, 0, 2000, 250);
+    strength = clampNum(strength, 0, 100, 35);
     setRangeUi(kpSlider, kp, 0, 300);
     setRangeUi(kiSlider, ki, 0, 200);
     setRangeUi(kdSlider, kd, 0, 200);
@@ -1278,12 +1280,12 @@
       applyPid(key, v);
     });
   }
-  bindPidSlider(kpSlider, 'kp', function(v){ kp = clampNum(v, 0, 300, 120); });
-  bindPidSlider(kiSlider, 'ki', function(v){ ki = clampNum(v, 0, 200, 60); });
-  bindPidSlider(kdSlider, 'kd', function(v){ kd = clampNum(v, 0, 200, 60); });
-  bindPidSlider(floorSlider, 'floor', function(v){ floor = clampNum(v, 0, 1000, 600); });
-  bindPidSlider(strengthSlider, 'strength', function(v){ strength = clampNum(v, 0, 100, 50); });
-  bindPidSlider(timeSlider, 'time', function(v){ timeMs = clampNum(v, 0, 2000, 0); });
+  bindPidSlider(kpSlider, 'kp', function(v){ kp = clampNum(v, 0, 300, 90); });
+  bindPidSlider(kiSlider, 'ki', function(v){ ki = clampNum(v, 0, 200, 30); });
+  bindPidSlider(kdSlider, 'kd', function(v){ kd = clampNum(v, 0, 200, 40); });
+  bindPidSlider(floorSlider, 'floor', function(v){ floor = clampNum(v, 0, 1000, 700); });
+  bindPidSlider(strengthSlider, 'strength', function(v){ strength = clampNum(v, 0, 100, 35); });
+  bindPidSlider(timeSlider, 'time', function(v){ timeMs = clampNum(v, 0, 2000, 250); });
   bindPidSlider(targetSlider, 'target', function(v){
     var w = configWallNow();
     var lo = Math.max(40, w - 10), hi = w - 1;
@@ -1864,6 +1866,7 @@
     var release = settings.release;
     var fmin = main.min, ceil = settings.boost ? main.abs : main.ceil;
     var temp = start.temp;
+    var hardLatch = false;
     var tf = temp * 1000, slope = 0, bias = 0, applied = null;
     var A = model.A, B = model.B, C = model.C;
     var dtMs = 100, step = 0;
@@ -1879,13 +1882,15 @@
         tf = nf;
       }
       t = tf;
-      if (raw >= wallM) {
+      if (hardLatch && raw <= wallM - 500) hardLatch = false;
+      if (raw >= wallM) hardLatch = true;
+      if (hardLatch) {
         if (bias > 0) bias = bias * 7 / 8;
         bias = Math.max(-300, Math.min(400, bias));
         applied = 0;
         return 0;
       }
-      knee = (target - (settings.kneeMargin || 5)) * 1000;
+      knee = (target - (settings.kneeMargin || 6)) * 1000;
       if (targetM <= relM) {
         knee = targetM;
         outRaw = (t <= targetM) ? 1000 : settings.floor * (wallM - t) / (wallM - targetM);
@@ -2129,9 +2134,9 @@
 
     algo = (d.algo === 'legacy') ? 'legacy' : 'pid';
     margin = Number(d.margin);
-    if (!isFinite(margin) || margin < 1) margin = 5;
+    if (!isFinite(margin) || margin < 1) margin = DEFAULT_MARGIN;
     kneeMargin = Number(d.knee_margin);
-    if (!isFinite(kneeMargin) || kneeMargin < 1) kneeMargin = 5;
+    if (!isFinite(kneeMargin) || kneeMargin < 1) kneeMargin = DEFAULT_KNEE_MARGIN;
     targetC = Number(d.target);
     if (!isFinite(targetC)) targetC = Number(d.wall) || 95;
     kneeC = Number(d.knee);
@@ -2246,19 +2251,19 @@
     if (!intervalBusy && !intervalFocused && !interacting) updateIntervalUi(im, true);
     if (!pidBusy && !interacting) {
       margin = Number(d.margin);
-      if (!isFinite(margin) || margin < 1) margin = 5;
+      if (!isFinite(margin) || margin < 1) margin = DEFAULT_MARGIN;
       kneeMargin = Number(d.knee_margin);
-      if (!isFinite(kneeMargin) || kneeMargin < 1) kneeMargin = 5;
+      if (!isFinite(kneeMargin) || kneeMargin < 1) kneeMargin = DEFAULT_KNEE_MARGIN;
       targetC = Number(d.target);
       if (!isFinite(targetC)) targetC = (Number(d.wall) || 95) - margin;
       kneeC = Number(d.knee);
       if (!isFinite(kneeC)) kneeC = targetC - kneeMargin;
-      kp = Number(d.kp); if (!isFinite(kp)) kp = 120;
-      ki = Number(d.ki); if (!isFinite(ki)) ki = 60;
-      kd = Number(d.kd); if (!isFinite(kd)) kd = 60;
-      floor = Number(d.floor); if (!isFinite(floor)) floor = 600;
-      strength = Number(d.strength); if (!isFinite(strength)) strength = 50;
-      timeMs = Number(d.time_ms); if (!isFinite(timeMs)) timeMs = 0;
+      kp = Number(d.kp); if (!isFinite(kp)) kp = 90;
+      ki = Number(d.ki); if (!isFinite(ki)) ki = 30;
+      kd = Number(d.kd); if (!isFinite(kd)) kd = 40;
+      floor = Number(d.floor); if (!isFinite(floor)) floor = 700;
+      strength = Number(d.strength); if (!isFinite(strength)) strength = 35;
+      timeMs = Number(d.time_ms); if (!isFinite(timeMs)) timeMs = 250;
       syncPidUi();
       savePidUi();
     }

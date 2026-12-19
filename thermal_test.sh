@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# thermal_test.sh v0.5.0-pre7 — 内置固定 15 秒烤机自检
+# thermal_test.sh v0.5.0-pre8 — 内置固定 15 秒烤机自检
 #
 # 由 WebUI 的 test-start 在后台启动。
 # 固定满载观察 15 秒，期间持续采样温度/主频/有效上限：
@@ -48,8 +48,8 @@ TIME_PERIOD_MS=2000000000
 WALL_C=95
 ORIGINAL_WALL_C=95
 RELEASE_C=85
-MARGIN_C=5
-KNEE_MARGIN_C=5
+MARGIN_C=6
+KNEE_MARGIN_C=6
 ALGO="pid"
 TARGET_C=90
 KNEE_C=85
@@ -147,7 +147,7 @@ ms_diff() {
 }
 
 read_cfg() {
-    local w=95 r=85 m=5 km=5 k v
+    local w=95 r=85 m=6 km=6 k v
     if [ -f "$CFG" ]; then
         while IFS='=' read -r k v; do
             case "$k" in
@@ -380,6 +380,9 @@ read_algo
 tw_discover_clusters
 tw_validate_clusters
 
+if [ -e "$DIR/remove" ] || [ -e "$DIR/disable" ]; then
+    early_error "模块已停用或等待移除" "重新启用模块并重启后再测试。"
+fi
 if [ -e "$WALL_OFF_FILE" ]; then
     early_error "温控墙已关闭，无法测试降频响应" "先在 WebUI 点顶部状态打开温控墙，再运行烤机自检。"
 fi
@@ -437,7 +440,8 @@ while [ "$_attempt" -lt "$BOOST_ATTEMPTS" ]; do
         BOOST_REASON="ok"
         break
     fi
-    if [ "$INTERRUPTED" = 1 ]; then
+    if [ "$INTERRUPTED" = 1 ] || [ -e "$DIR/remove" ] || [ -e "$DIR/disable" ]; then
+        INTERRUPTED=1
         PRE_INTERRUPT=1
         break
     fi
@@ -587,12 +591,13 @@ if [ "$PRE_INTERRUPT" = 0 ]; then
             LAST_STATUS_MS=$NOW
         fi
 
-        if [ "$INTERRUPTED" = 1 ]; then
+        if [ "$INTERRUPTED" = 1 ] || [ -e "$DIR/remove" ] || [ -e "$DIR/disable" ]; then
+            INTERRUPTED=1
             stop_load
             STOPPED=1
             STOP_MS=$NOW
             PHASE="done"
-            echo "test interrupted at elapsed=$ELAPSED_MS; preserving partial result" >> "$LOG"
+            echo "test interrupted/ module removed at elapsed=$ELAPSED_MS; preserving partial result" >> "$LOG"
             break
         fi
 

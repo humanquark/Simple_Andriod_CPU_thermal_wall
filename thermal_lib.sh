@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# thermal_lib.sh v0.5.0-pre7 — daemon / ctl / self-test 共用的硬件发现代码
+# thermal_lib.sh v0.5.0-pre8 — daemon / ctl / self-test 共用的硬件发现代码
 #
 # 目标：不再写死 cpu0/cpu6 与两簇。按内核实际暴露的 cpufreq policy 发现
 # 1..4 个 CPU 集群（欧加真常见 2/3/4 簇），按实际 thermal_zone 类型发现

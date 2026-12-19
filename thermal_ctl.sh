@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 用户态 CPU 温控墙 ctl v0.5.0-pre7 — WebUI 调用的查询/设置脚本
+# 用户态 CPU 温控墙 ctl v0.5.0-pre8 — WebUI 调用的查询/设置脚本
 # 用法:
 #   status | set <wall> | set-algo <pid|legacy> | set-boost <on|off>
 #   set-interval <ms> | set-pid <target|knee|kp|ki|kd|floor|strength|time> <value>
@@ -54,14 +54,14 @@ DAEMON_EXIT_FILE="$DIR/daemon_exit"
 
 MIN_WALL=70
 MAX_WALL=105
-DEFAULT_MARGIN_C=5
-DEFAULT_KNEE_MARGIN_C=5
-DEFAULT_STRENGTH=50
-DEFAULT_TIME_MS=0
-DEFAULT_KP=120
-DEFAULT_KI=60
-DEFAULT_KD=60
-DEFAULT_FLOOR=600
+DEFAULT_MARGIN_C=6
+DEFAULT_KNEE_MARGIN_C=6
+DEFAULT_STRENGTH=35
+DEFAULT_TIME_MS=250
+DEFAULT_KP=90
+DEFAULT_KI=30
+DEFAULT_KD=40
+DEFAULT_FLOOR=700
 DEFAULT_INTERVAL_MS=1000
 MIN_INTERVAL_MS=50
 MAX_INTERVAL_MS=2000
@@ -1019,6 +1019,7 @@ set-wall)
             if : > "$WALL_OFF_FILE" 2>/dev/null; then
                 : > "$DIR/wall_off_user" 2>/dev/null
                 printf 'user\n' > "$DIR/wall_off_reason" 2>/dev/null
+                rm -f "$TEST_BOOST_FILE" "$TEST_WALL_FILE" 2>/dev/null
                 release_all_max
                 wake_daemon
                 echo '{"ok":true,"wall_off":1,"off_reason":"user"}'

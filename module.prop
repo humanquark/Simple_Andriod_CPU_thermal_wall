@@ -1,6 +1,6 @@
 id=thermal_wall_95
 name=用户态 CPU 温控墙 Simple_Andriod_CPU_thermal_wall
-version=0.5.0-pre7
-versionCode=57
+version=0.5.0-pre8
+versionCode=58
 author=Deepseek V4.1Flash, humanquark
-description=用户态 CPU 温控墙 + KernelSU WebUI。支持 OnePlus/OPPO/realme 骁龙平台，并适配 Redmi Note 12 Turbo（SM7475）及红米系已知温区；预检误报修复；PID 目标/满频/硬墙三滑块；固定 15 秒烤机（可中断保留结果）；卸载与关闭彻底释放频率；看门狗、亮暗主题与可复制诊断。
+description=用户态 CPU 温控墙 + KernelSU WebUI。支持 OnePlus/OPPO/realme 骁龙平台，并适配 Redmi Note 12 Turbo（SM7475）及红米系已知温区；平滑 PID 默认参数与回差控制；预检误报修复；PID 目标/满频/硬墙三滑块；固定 15 秒烤机（可中断保留结果）；卸载/关闭/停用/待移除即时释放并自动修复旧版残留；看门狗、亮暗主题与可复制诊断。

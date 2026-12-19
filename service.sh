@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# userspace thermal wall service v0.5.0-pre7 — 开机启动看门狗
+# userspace thermal wall service v0.5.0-pre8 — 开机启动看门狗
 
 PATH=/system/bin:/system/xbin:/vendor/bin:/odm/bin:$PATH
 export PATH
@@ -10,6 +10,8 @@ case "$0" in
   *) MODDIR=$(pwd) ;;
 esac
 DIR="$MODDIR"
+SYS=${TW_SYS:-/sys}
+. "$DIR/thermal_lib.sh"
 LOG="$DIR/daemon.log"
 PIDFILE="$DIR/daemon.pid"
 WDPID="$DIR/watchdog.pid"
@@ -45,6 +47,21 @@ log_now() {
 mkdir -p "$DIR" 2>/dev/null
 
 log_now "service.sh starting"
+
+# 已标记停用/待移除的模块不启动看门狗。守护会在运行时检查这两个标记并
+# 主动释放频率；这里只作为开机兜底。
+if [ -e "$DIR/disable" ] || [ -e "$DIR/remove" ]; then
+    log_now "module disabled/remove pending; service not starting"
+    exit 0
+fi
+
+# 自动修复旧版本遗留：残留的 test_wall/test_boost 说明上次烤机没有正常
+# 收尾（旧版在卸载时可能留下 70℃ 测试墙）。清标记后把我们的 max 请求
+# 释放回硬件上限；不触碰其他模块或系统 trip/cooling。
+_stale_test=0
+if [ -e "$DIR/test_wall" ] || [ -e "$DIR/test_boost" ]; then
+    _stale_test=1
+fi
 
 # 0) 清理旧版本遗留：4.0.0 曾通过 post-fs-data.sh 加载 thermal_wall.ko，
 # 它的旧 uninstall 不卸载内核模块，导致卸载后频率仍被 QoS 限制。
@@ -94,6 +111,10 @@ rm -f "$PIDFILE" "$WDPID" "$STOP" "$DIR/web_server.sh" "$DIR/web_server.pid" "$D
       "$DIR/daemon_recent.log" "$DIR/startup_loop" "$DIR/daemon_exit" \
       "$DIR/preflight.json.tmp" "$DIR/preflight-live.json.tmp" "$DIR/.preflight_ps.tmp" \
       "$DIR/.proc_thermal.tmp" "$DIR/.proc_all.tmp" 2>/dev/null
+if [ "$_stale_test" = 1 ]; then
+    tw_release_all_max
+    log_now "stale test markers repaired; module max requests released"
+fi
 
 # v0.4.2 的 unlock 是“暂停温控墙”；v0.4.5 改为“高性能模式，墙继续生效”。
 # 升级后保留开关状态，但含义按 v0.4.5 执行。
@@ -142,6 +163,34 @@ if [ ! -f "$DIR/.v0507" ]; then
         fi
     fi
     : > "$DIR/.v0507" 2>/dev/null
+fi
+
+# v0.5.0-pre8：调低默认 PID 强度、增大温度间隔并启用输出平滑。
+# 只迁移“仍等于 pre7 默认值”的项，用户自定义过的值保持不动。
+if [ ! -f "$DIR/.v0508" ]; then
+    if [ -f "$DIR/config" ]; then
+        while IFS='=' read -r _k _v; do
+            [ -n "$_k" ] || continue
+            case "$_k" in
+                MARGIN_C) [ "$_v" = "5" ] && _v=6 ;;
+                KNEE_MARGIN_C) [ "$_v" = "5" ] && _v=6 ;;
+                KP) [ "$_v" = "120" ] && _v=90 ;;
+                KI) [ "$_v" = "60" ] && _v=30 ;;
+                KD) [ "$_v" = "60" ] && _v=40 ;;
+                FLOOR) [ "$_v" = "600" ] && _v=700 ;;
+                STRENGTH) [ "$_v" = "50" ] && _v=35 ;;
+                TIME_MS) [ "$_v" = "0" ] && _v=250 ;;
+            esac
+            printf '%s=%s\n' "$_k" "$_v"
+        done < "$DIR/config" > "$DIR/config.tmp" 2>/dev/null
+        if [ -s "$DIR/config.tmp" ]; then
+            mv -f "$DIR/config.tmp" "$DIR/config" 2>/dev/null
+            log_now "config migrated for pre8 smoother PID defaults"
+        else
+            rm -f "$DIR/config.tmp" 2>/dev/null
+        fi
+    fi
+    : > "$DIR/.v0508" 2>/dev/null
 fi
 
 # 4) 启动看门狗，由它拉起并看护 daemon
