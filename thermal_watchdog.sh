@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# userspace thermal wall watchdog v0.4.5
+# userspace thermal wall watchdog v0.5.0-pre
 # 看护 thermal_daemon.sh：守护退出/被杀后自动重启。
 
 PATH=/system/bin:/system/xbin:/vendor/bin:/odm/bin:$PATH
@@ -65,7 +65,7 @@ trap 'cleanup' EXIT
 trap 'exit 0' TERM INT HUP
 
 echo $$ > "$WDPID" 2>/dev/null
-log_now "watchdog started (v0.4.5) pid=$$"
+log_now "watchdog started (v0.5.0-pre) pid=$$"
 
 _first=1
 while [ ! -f "$STOP" ]; do

@@ -1,7 +1,8 @@
 #!/system/bin/sh
-# 用户态 CPU 温控墙 ctl v0.4.5 — WebUI 调用的查询/设置脚本
+# 用户态 CPU 温控墙 ctl v0.5.0-pre — WebUI 调用的查询/设置脚本
 # 用法:
 #   status | set <wall> | set-algo <pid|legacy> | set-boost <on|off>
+#   set-interval <ms> | set-strength <0..100>
 #   set-wall <on|off> | set-unlock <on|off>（兼容别名，控制 boost）
 #   test-start | test-status | test-stop | components | log
 
@@ -36,17 +37,24 @@ WALL_OFF_FILE="$DIR/wall_off"
 DEVICE_INFO="$DIR/device.info"
 ZONES_FILE="$DIR/zones.list"
 ZONE_KIND_FILE="$DIR/zones.kind"
+WAKE_FILE="$DIR/wake"
 
 . "$DIR/thermal_lib.sh"
 
 MIN_WALL=70
 MAX_WALL=105
 DEFAULT_MARGIN_C=1
+DEFAULT_STRENGTH=50
+DEFAULT_INTERVAL_MS=1000
+MIN_INTERVAL_MS=100
+MAX_INTERVAL_MS=10000
 
 WALL_C=95
 RELEASE_C=85
 INTERVAL=1
+INTERVAL_MS=$DEFAULT_INTERVAL_MS
 MARGIN_C=$DEFAULT_MARGIN_C
+STRENGTH=$DEFAULT_STRENGTH
 ALGO="pid"
 BOOST=0
 WALL_OFF=0
@@ -99,14 +107,16 @@ to_c() {
 }
 
 load_cfg() {
-    local w=95 r=85 i=1 m=$DEFAULT_MARGIN_C k v
+    local w=95 r=85 i=1 m=$DEFAULT_MARGIN_C k v ms="" s=$DEFAULT_STRENGTH
     if [ -f "$CFG" ]; then
         while IFS='=' read -r k v; do
             case "$k" in
                 WALL_C)    if is_uint "$v"; then norm_num "$v"; w=$OUT_NUM; fi ;;
                 RELEASE_C) if is_uint "$v"; then norm_num "$v"; r=$OUT_NUM; fi ;;
                 INTERVAL)  if is_uint "$v"; then norm_num "$v"; i=$OUT_NUM; fi ;;
+                INTERVAL_MS) if is_uint "$v"; then norm_num "$v"; ms=$OUT_NUM; fi ;;
                 MARGIN_C)  if is_uint "$v"; then norm_num "$v"; m=$OUT_NUM; fi ;;
+                STRENGTH)  if is_uint "$v"; then norm_num "$v"; s=$OUT_NUM; fi ;;
             esac
         done < "$CFG"
     fi
@@ -119,12 +129,37 @@ load_cfg() {
     fi
     [ "$i" -lt 1 ] && i=1
     [ "$i" -gt 10 ] && i=10
+    if [ -z "$ms" ]; then
+        ms=$(( i * 1000 ))
+    fi
+    [ "$ms" -lt "$MIN_INTERVAL_MS" ] && ms=$MIN_INTERVAL_MS
+    [ "$ms" -gt "$MAX_INTERVAL_MS" ] && ms=$MAX_INTERVAL_MS
     [ "$m" -lt 1 ] && m=1
     [ "$m" -gt 10 ] && m=10
+    [ "$s" -lt 0 ] && s=0
+    [ "$s" -gt 100 ] && s=100
     WALL_C=$w
     RELEASE_C=$r
-    INTERVAL=$i
+    INTERVAL=$(( (ms + 999) / 1000 ))
+    [ "$INTERVAL" -lt 1 ] && INTERVAL=1
+    INTERVAL_MS=$ms
     MARGIN_C=$m
+    STRENGTH=$s
+}
+
+write_cfg() {
+    if printf 'WALL_C=%s\nRELEASE_C=%s\nINTERVAL=%s\nINTERVAL_MS=%s\nMARGIN_C=%s\nSTRENGTH=%s\n' \
+        "$WALL_C" "$RELEASE_C" "$INTERVAL" "$INTERVAL_MS" "$MARGIN_C" "$STRENGTH" > "$CFG.tmp" 2>/dev/null && \
+        mv -f "$CFG.tmp" "$CFG" 2>/dev/null; then
+        : > "$WAKE_FILE" 2>/dev/null
+        return 0
+    fi
+    rm -f "$CFG.tmp" 2>/dev/null
+    return 1
+}
+
+wake_daemon() {
+    : > "$WAKE_FILE" 2>/dev/null
 }
 
 version() {
@@ -347,8 +382,8 @@ status)
         ci=$(( ci + 1 ))
     done
 
-    printf '{"ts":%s,"version":"%s","wall":%s,"wall_min":%s,"wall_max":%s,"release":%s,"interval":%s,"algo":"%s","margin":%s,"target":%s,"boost":%s,"wall_off":%s,"daemon":%s,"watchdog":%s,"sensor":%s,"sensor_kind":"%s","cool":%s,"cpu_temp":%s,"state":"%s","device":{"soc":"%s","model":"%s"},"clusters":[%s],"zones":[%s]}\n' \
-        "$now" "$VER" "$WALL_C" "$MIN_WALL" "$MAX_WALL" "$RELEASE_C" "$INTERVAL" "$ALGO" "$MARGIN_C" "$TARGET_C" "$BOOST" "$WALL_OFF" "$daemon" "$wd" "$_valid" "$CPU_ZONE_KIND" "$cool" "$tc" "$state" "$DEV_SOC" "$DEV_MODEL" "$cjson" "$zjson"
+    printf '{"ts":%s,"version":"%s","wall":%s,"wall_min":%s,"wall_max":%s,"release":%s,"interval":%s,"interval_ms":%s,"strength":%s,"algo":"%s","margin":%s,"target":%s,"boost":%s,"wall_off":%s,"daemon":%s,"watchdog":%s,"sensor":%s,"sensor_kind":"%s","cool":%s,"cpu_temp":%s,"state":"%s","device":{"soc":"%s","model":"%s"},"clusters":[%s],"zones":[%s]}\n' \
+        "$now" "$VER" "$WALL_C" "$MIN_WALL" "$MAX_WALL" "$RELEASE_C" "$INTERVAL" "$INTERVAL_MS" "$STRENGTH" "$ALGO" "$MARGIN_C" "$TARGET_C" "$BOOST" "$WALL_OFF" "$daemon" "$wd" "$_valid" "$CPU_ZONE_KIND" "$cool" "$tc" "$state" "$DEV_SOC" "$DEV_MODEL" "$cjson" "$zjson"
     ;;
 
 set)
@@ -365,11 +400,52 @@ set)
     fi
     rel=$(( wall - 10 ))
     [ "$rel" -lt 40 ] && rel=40
-    if printf 'WALL_C=%s\nRELEASE_C=%s\nINTERVAL=%s\nMARGIN_C=%s\n' "$wall" "$rel" "$INTERVAL" "$MARGIN_C" > "$CFG.tmp" 2>/dev/null && \
-       mv -f "$CFG.tmp" "$CFG" 2>/dev/null; then
+    WALL_C=$wall
+    RELEASE_C=$rel
+    if write_cfg; then
         printf '{"ok":true,"wall":%s,"release":%s,"target":%s}\n' "$wall" "$rel" "$(( wall - MARGIN_C ))"
     else
-        rm -f "$CFG.tmp" 2>/dev/null
+        echo '{"ok":false,"err":"write_failed"}'
+    fi
+    ;;
+
+set-interval)
+    ms=$2
+    if ! is_uint "$ms"; then
+        printf '{"ok":false,"err":"bad_interval","min":%s,"max":%s}\n' "$MIN_INTERVAL_MS" "$MAX_INTERVAL_MS"
+        exit 0
+    fi
+    norm_num "$ms"
+    ms=$OUT_NUM
+    if [ "$ms" -lt "$MIN_INTERVAL_MS" ] || [ "$ms" -gt "$MAX_INTERVAL_MS" ]; then
+        printf '{"ok":false,"err":"out_of_range","min":%s,"max":%s}\n' "$MIN_INTERVAL_MS" "$MAX_INTERVAL_MS"
+        exit 0
+    fi
+    INTERVAL_MS=$ms
+    INTERVAL=$(( (ms + 999) / 1000 ))
+    if write_cfg; then
+        printf '{"ok":true,"interval_ms":%s}\n' "$ms"
+    else
+        echo '{"ok":false,"err":"write_failed"}'
+    fi
+    ;;
+
+set-strength)
+    st=$2
+    if ! is_uint "$st"; then
+        printf '{"ok":false,"err":"bad_strength","min":0,"max":100}\n'
+        exit 0
+    fi
+    norm_num "$st"
+    st=$OUT_NUM
+    if [ "$st" -gt 100 ]; then
+        echo '{"ok":false,"err":"out_of_range","min":0,"max":100}'
+        exit 0
+    fi
+    STRENGTH=$st
+    if write_cfg; then
+        printf '{"ok":true,"strength":%s}\n' "$st"
+    else
         echo '{"ok":false,"err":"write_failed"}'
     fi
     ;;
@@ -382,6 +458,7 @@ set-wall)
             if [ -e "$WALL_OFF_FILE" ]; then
                 echo '{"ok":false,"err":"remove_failed"}'
             else
+                wake_daemon
                 echo '{"ok":true,"wall_off":0}'
             fi
             ;;
@@ -392,6 +469,7 @@ set-wall)
             fi
             if : > "$WALL_OFF_FILE" 2>/dev/null; then
                 release_all_max
+                wake_daemon
                 echo '{"ok":true,"wall_off":1}'
             else
                 echo '{"ok":false,"err":"write_failed"}'
@@ -409,6 +487,7 @@ set-boost|set-unlock)
         on|1)
             if : > "$BOOST_FILE" 2>/dev/null; then
                 rm -f "$LEGACY_UNLOCK_FILE" 2>/dev/null
+                wake_daemon
                 printf '{"ok":true,"boost":1,"unlock":1}\n'
             else
                 echo '{"ok":false,"err":"write_failed"}'
@@ -419,6 +498,7 @@ set-boost|set-unlock)
             if [ -e "$BOOST_FILE" ] || [ -e "$LEGACY_UNLOCK_FILE" ]; then
                 echo '{"ok":false,"err":"remove_failed"}'
             else
+                wake_daemon
                 echo '{"ok":true,"boost":0,"unlock":0}'
             fi
             ;;
@@ -436,6 +516,7 @@ set-algo)
     esac
     if printf '%s\n' "$a" > "$ALGO_FILE.tmp" 2>/dev/null && \
        mv -f "$ALGO_FILE.tmp" "$ALGO_FILE" 2>/dev/null; then
+        wake_daemon
         printf '{"ok":true,"algo":"%s"}\n' "$a"
     else
         rm -f "$ALGO_FILE.tmp" 2>/dev/null
@@ -521,7 +602,7 @@ test-status)
 
 components)
     echo "=== 用户态 CPU 温控墙 v$VER ==="
-    echo "wall=$WALL_C release=$RELEASE_C margin=$MARGIN_C target=$TARGET_C algo=$ALGO boost=$BOOST wall_off=$WALL_OFF interval=$INTERVAL"
+    echo "wall=$WALL_C release=$RELEASE_C margin=$MARGIN_C target=$TARGET_C strength=$STRENGTH algo=$ALGO boost=$BOOST wall_off=$WALL_OFF interval_ms=$INTERVAL_MS"
     echo "device=$DEV_SOC model=$DEV_MODEL clusters=$CL_COUNT"
     read_pid "$PIDFILE"
     if pid_alive "$OUT_PID" "thermal_daemon.sh"; then
@@ -725,6 +806,6 @@ log)
     ;;
 
 *)
-    echo "usage: thermal_ctl.sh status|set <wall>|set-algo <pid|legacy>|set-boost <on|off>|set-wall <on|off>|test-start|test-status|test-stop|components|log"
+    echo "usage: thermal_ctl.sh status|set <wall>|set-algo <pid|legacy>|set-boost <on|off>|set-wall <on|off>|set-interval <ms>|set-strength <0..100>|test-start|test-status|test-stop|components|log"
     ;;
 esac

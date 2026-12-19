@@ -13,6 +13,7 @@ device.info
 zones.list
 zones.kind
 .v045
+wake
 test.json
 test.status
 test.pid

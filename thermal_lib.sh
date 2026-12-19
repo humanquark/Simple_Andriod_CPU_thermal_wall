@@ -1,8 +1,8 @@
 #!/system/bin/sh
-# thermal_lib.sh v0.4.5 — daemon / ctl / self-test 共用的硬件发现代码
+# thermal_lib.sh v0.5.0-pre — daemon / ctl / self-test 共用的硬件发现代码
 #
 # 目标：不再写死 cpu0/cpu6 与两簇。按内核实际暴露的 cpufreq policy 发现
-# 1..4 个 CPU 集群（欧加真常见 2 簇或 3 簇），按实际 thermal_zone 类型发现
+# 1..4 个 CPU 集群（欧加真常见 2/3/4 簇），按实际 thermal_zone 类型发现
 # CPU 结温区。无法发现时仍保留旧机型的 cpu-*/cpu0..N 回退。
 #
 # 依赖：调用前必须设置 SYS（默认 /sys）。调用方负责 PATH。
@@ -24,6 +24,37 @@ tw_norm() {
         OUT_NUM=$_nn
     done
     [ -z "$OUT_NUM" ] && OUT_NUM=0
+}
+
+# 将 sysfs 的 cpulist（如 "0 1 2 3"、"0-3,6"）展开成空格分隔的 CPU 列表。
+tw_expand_cpulist() {
+    local _input=$1 _oldifs _part _tok _a _b _i _out=""
+    _oldifs=$IFS
+    IFS=','
+    for _part in $_input; do
+        IFS=' '
+        for _tok in $_part; do
+            case "$_tok" in
+                *-*)
+                    _a=${_tok%-*}
+                    _b=${_tok#*-}
+                    if tw_is_uint "$_a" && tw_is_uint "$_b" && [ "$_a" -le "$_b" ] && [ $(( _b - _a )) -le 255 ]; then
+                        _i=$_a
+                        while [ "$_i" -le "$_b" ]; do
+                            _out="$_out $_i"
+                            _i=$(( _i + 1 ))
+                        done
+                    fi
+                    ;;
+                *)
+                    if tw_is_uint "$_tok"; then _out="$_out $_tok"; fi
+                    ;;
+            esac
+        done
+        IFS=','
+    done
+    IFS=$_oldifs
+    if [ -n "$_out" ]; then OUT_CPUS=${_out# }; else OUT_CPUS=""; fi
 }
 
 # 毫摄氏度字符串 -> OUT_MC；负温度按向下取整。坏值/未连接传感器返回 1。
@@ -61,6 +92,10 @@ tw_discover_clusters() {
         [ -d "$_pd" ] || continue
         _rel=""
         IFS= read -r _rel < "$_pd/related_cpus" 2>/dev/null
+        if [ -z "$_rel" ]; then
+            IFS= read -r _rel < "$_pd/affected_cpus" 2>/dev/null
+        fi
+        if [ -n "$_rel" ]; then tw_expand_cpulist "$_rel"; _rel=$OUT_CPUS; fi
         _cpu=""
         for _tok in $_rel; do
             if tw_is_uint "$_tok" && [ -e "$SYS/devices/system/cpu/cpu$_tok/cpufreq/scaling_max_freq" ]; then
@@ -100,6 +135,9 @@ tw_discover_clusters() {
 
         _v=""
         IFS= read -r _v < "$_cd/scaling_available_frequencies" 2>/dev/null
+        if [ -z "$_v" ] && [ "$_cd" != "$_pd" ]; then
+            IFS= read -r _v < "$_pd/scaling_available_frequencies" 2>/dev/null
+        fi
         if [ -z "$_v" ] && [ -r "$_cd/stats/time_in_state" ]; then
             while read -r _c _tok; do
                 tw_is_uint "$_c" || continue
@@ -119,6 +157,7 @@ tw_discover_clusters() {
             if [ -z "$_rel" ]; then
                 IFS= read -r _rel < "$_cd/affected_cpus" 2>/dev/null
             fi
+            if [ -n "$_rel" ]; then tw_expand_cpulist "$_rel"; _rel=$OUT_CPUS; fi
             _first=""
             for _tok in $_rel; do
                 if tw_is_uint "$_tok" && [ -e "$SYS/devices/system/cpu/cpu$_tok/cpufreq/scaling_max_freq" ]; then
