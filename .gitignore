@@ -21,3 +21,4 @@ test.log
 *.tmp
 # build output
 *.zip
+push-github.sh
