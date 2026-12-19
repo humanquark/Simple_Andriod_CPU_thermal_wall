@@ -1,6 +1,6 @@
 #!/system/bin/sh
-# thermal_wall uninstall v4.2.0
-# 停止看门狗/守护，恢复 scaling_max_freq 到 ceiling（默认 cpuinfo_max），
+# userspace thermal wall uninstall v4.5.0
+# 停止看门狗/守护，把所有已发现集群的 scaling_max_freq 恢复到 cpuinfo_max，
 # 并把 sysfs 权限恢复为 0444（与系统默认一致）。
 
 PATH=/system/bin:/system/xbin:/vendor/bin:/odm/bin:$PATH
@@ -13,7 +13,7 @@ case "$0" in
 esac
 DIR="$MODDIR"
 SYS=${TW_SYS:-/sys}
-CEIL_FILE="$DIR/ceilings"
+. "$DIR/thermal_lib.sh"
 PIDFILE="$DIR/daemon.pid"
 WDPID="$DIR/watchdog.pid"
 STOP="$DIR/stop"
@@ -73,36 +73,23 @@ pkill -9 -f "thermal_wall_stress" 2>/dev/null
 # 等 daemon 真正退出，避免它在我们恢复频率后又写一次
 wait_gone "$DIR/thermal_daemon.sh" || true
 
-# 2) 恢复频率上限
-SILVER_CEIL=""
-PRIME_CEIL=""
-if [ -f "$CEIL_FILE" ]; then
-    while IFS='=' read -r k v; do
-        case "$k" in
-            SILVER_CEIL) if is_uint "$v"; then SILVER_CEIL=$v; fi ;;
-            PRIME_CEIL) if is_uint "$v"; then PRIME_CEIL=$v; fi ;;
-        esac
-    done < "$CEIL_FILE"
-fi
-if [ -z "$SILVER_CEIL" ]; then
-    IFS= read -r SILVER_CEIL < "$SYS/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq" 2>/dev/null
-fi
-if [ -z "$PRIME_CEIL" ]; then
-    IFS= read -r PRIME_CEIL < "$SYS/devices/system/cpu/cpu6/cpufreq/cpuinfo_max_freq" 2>/dev/null
-fi
-is_uint "$SILVER_CEIL" || SILVER_CEIL=3532800
-is_uint "$PRIME_CEIL" || PRIME_CEIL=4320000
-
-for c in 0 6; do
-    if [ "$c" = 0 ]; then _f=$SILVER_CEIL; else _f=$PRIME_CEIL; fi
-    _node="$SYS/devices/system/cpu/cpu$c/cpufreq/scaling_max_freq"
-    [ -e "$_node" ] || continue
-    chmod 644 "$_node" 2>/dev/null
-    echo "$_f" > "$_node" 2>/dev/null
-    chmod 444 "$_node" 2>/dev/null
+# 2) 恢复所有集群的频率上限到硬件最大值
+tw_discover_clusters
+tw_validate_clusters
+_i=0
+while [ "$_i" -lt "$CL_COUNT" ]; do
+    eval "_node=\$CL_NODE_$_i"
+    eval "_f=\$CL_MAX_$_i"
+    if [ -e "$_node/scaling_max_freq" ] && is_uint "$_f" && [ "$_f" -gt 0 ]; then
+        chmod 644 "$_node/scaling_max_freq" 2>/dev/null
+        echo "$_f" > "$_node/scaling_max_freq" 2>/dev/null
+        chmod 444 "$_node/scaling_max_freq" 2>/dev/null
+    fi
+    _i=$(( _i + 1 ))
 done
 
-# 3) 清理状态（包括自检、解锁/算法设置）
+# 3) 清理状态（包括自检、boost/墙开关/算法/缓存）
 rm -f "$PIDFILE" "$WDPID" "$STOP" "$DIR/state.json" "$DIR/daemon.log" \
       "$DIR/test.json" "$DIR/test.status" "$DIR/test.pid" "$DIR/test_load.pid" "$DIR/test.log" \
-      "$DIR/unlock" "$DIR/algo" 2>/dev/null
+      "$DIR/unlock" "$DIR/boost" "$DIR/wall_off" "$DIR/algo" "$DIR/device.info" \
+      "$DIR/zones.list" "$DIR/zones.kind" "$DIR/.v45" 2>/dev/null

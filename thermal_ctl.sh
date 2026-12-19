@@ -1,6 +1,9 @@
 #!/system/bin/sh
-# thermal_ctl.sh v4.2.0 — WebUI 调用的查询/设置脚本
-# 用法: thermal_ctl.sh status | set <wall> | set-algo <pid|legacy> | set-unlock <on|off> | test-start | test-status | test-stop | components | log
+# 用户态 CPU 温控墙 ctl v4.5.0 — WebUI 调用的查询/设置脚本
+# 用法:
+#   status | set <wall> | set-algo <pid|legacy> | set-boost <on|off>
+#   set-wall <on|off> | set-unlock <on|off>（兼容别名，控制 boost）
+#   test-start | test-status | test-stop | components | log
 
 PATH=/system/bin:/system/xbin:/vendor/bin:/odm/bin:$PATH
 export PATH
@@ -12,7 +15,6 @@ case "$0" in
 esac
 DIR="$MODDIR"
 SYS=${TW_SYS:-/sys}
-MODS=${TW_MODS:-/data/adb/modules}
 CFG="$DIR/config"
 CEIL_FILE="$DIR/ceilings"
 PIDFILE="$DIR/daemon.pid"
@@ -27,27 +29,30 @@ TEST_RESULT="$DIR/test.json"
 TEST_LOAD="$DIR/test_load.pid"
 TEST_LOG="$DIR/test.log"
 LOAD_MARK="thermal_wall_stress"
+ALGO_FILE="$DIR/algo"
+BOOST_FILE="$DIR/boost"
+LEGACY_UNLOCK_FILE="$DIR/unlock"
+WALL_OFF_FILE="$DIR/wall_off"
+DEVICE_INFO="$DIR/device.info"
+ZONES_FILE="$DIR/zones.list"
+ZONE_KIND_FILE="$DIR/zones.kind"
+
+. "$DIR/thermal_lib.sh"
 
 MIN_WALL=70
 MAX_WALL=105
-DEFAULT_SILVER_CEIL=3532800
-DEFAULT_PRIME_CEIL=4320000
-DEFAULT_SILVER_MIN=384000
-DEFAULT_PRIME_MIN=1017600
-DEFAULT_MARGIN_C=2
+DEFAULT_MARGIN_C=1
 
 WALL_C=95
 RELEASE_C=85
 INTERVAL=1
 MARGIN_C=$DEFAULT_MARGIN_C
 ALGO="pid"
-ALGO_FILE="$DIR/algo"
-UNLOCK=0
-UNLOCK_FILE="$DIR/unlock"
-SILVER_CEIL=""
-PRIME_CEIL=""
-C0_MIN=$DEFAULT_SILVER_MIN
-C6_MIN=$DEFAULT_PRIME_MIN
+BOOST=0
+WALL_OFF=0
+VER="unknown"
+DEV_SOC="unknown"
+DEV_MODEL="unknown"
 
 is_uint() {
     case "$1" in
@@ -89,7 +94,6 @@ to_c() {
     else
         OUT_C=$(( nu / 1000 ))
     fi
-    # 未连接的传感器常报 -273，视为无效
     [ "$OUT_C" -le -100 ] && return 1
     return 0
 }
@@ -99,10 +103,10 @@ load_cfg() {
     if [ -f "$CFG" ]; then
         while IFS='=' read -r k v; do
             case "$k" in
-                WALL_C) if is_uint "$v"; then norm_num "$v"; w=$OUT_NUM; fi ;;
+                WALL_C)    if is_uint "$v"; then norm_num "$v"; w=$OUT_NUM; fi ;;
                 RELEASE_C) if is_uint "$v"; then norm_num "$v"; r=$OUT_NUM; fi ;;
-                INTERVAL) if is_uint "$v"; then norm_num "$v"; i=$OUT_NUM; fi ;;
-                MARGIN_C) if is_uint "$v"; then norm_num "$v"; m=$OUT_NUM; fi ;;
+                INTERVAL)  if is_uint "$v"; then norm_num "$v"; i=$OUT_NUM; fi ;;
+                MARGIN_C)  if is_uint "$v"; then norm_num "$v"; m=$OUT_NUM; fi ;;
             esac
         done < "$CFG"
     fi
@@ -123,42 +127,8 @@ load_cfg() {
     MARGIN_C=$m
 }
 
-load_min() {
-    local v0="" v6=""
-    IFS= read -r v0 < "$SYS/devices/system/cpu/cpu0/cpufreq/cpuinfo_min_freq" 2>/dev/null
-    IFS= read -r v6 < "$SYS/devices/system/cpu/cpu6/cpufreq/cpuinfo_min_freq" 2>/dev/null
-    if is_uint "$v0"; then norm_num "$v0"; C0_MIN=$OUT_NUM; else C0_MIN=$DEFAULT_SILVER_MIN; fi
-    if is_uint "$v6"; then norm_num "$v6"; C6_MIN=$OUT_NUM; else C6_MIN=$DEFAULT_PRIME_MIN; fi
-    [ "$C0_MIN" -le 0 ] && C0_MIN=$DEFAULT_SILVER_MIN
-    [ "$C6_MIN" -le 0 ] && C6_MIN=$DEFAULT_PRIME_MIN
-}
-
-load_ceil() {
-    local c0="" c6="" k v imax0="" imax6=""
-    if [ -f "$CEIL_FILE" ]; then
-        while IFS='=' read -r k v; do
-            case "$k" in
-                SILVER_CEIL) if is_uint "$v"; then norm_num "$v"; c0=$OUT_NUM; fi ;;
-                PRIME_CEIL) if is_uint "$v"; then norm_num "$v"; c6=$OUT_NUM; fi ;;
-            esac
-        done < "$CEIL_FILE"
-    fi
-    IFS= read -r imax0 < "$SYS/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq" 2>/dev/null
-    IFS= read -r imax6 < "$SYS/devices/system/cpu/cpu6/cpufreq/cpuinfo_max_freq" 2>/dev/null
-    if is_uint "$imax0"; then norm_num "$imax0"; imax0=$OUT_NUM; else imax0=""; fi
-    if is_uint "$imax6"; then norm_num "$imax6"; imax6=$OUT_NUM; else imax6=""; fi
-    if [ -z "$c0" ]; then c0=${imax0:-$DEFAULT_SILVER_CEIL}; fi
-    if [ -z "$c6" ]; then c6=${imax6:-$DEFAULT_PRIME_CEIL}; fi
-    if [ -n "$imax0" ] && [ "$c0" -gt "$imax0" ]; then c0=$imax0; fi
-    if [ -n "$imax6" ] && [ "$c6" -gt "$imax6" ]; then c6=$imax6; fi
-    if [ "$c0" -lt "$C0_MIN" ]; then c0=$C0_MIN; fi
-    if [ "$c6" -lt "$C6_MIN" ]; then c6=$C6_MIN; fi
-    SILVER_CEIL=$c0
-    PRIME_CEIL=$c6
-}
-
 version() {
-    VER=""
+    VER="unknown"
     if [ -f "$MODPROP" ]; then
         while IFS='=' read -r k v; do
             case "$k" in
@@ -168,6 +138,20 @@ version() {
     fi
     sanitize "$VER"
     VER=$OUT_STR
+}
+
+device_info() {
+    local k v
+    DEV_SOC="unknown"
+    DEV_MODEL="unknown"
+    if [ -f "$DEVICE_INFO" ]; then
+        while IFS='=' read -r k v; do
+            case "$k" in
+                SOC) sanitize "$v"; DEV_SOC=$OUT_STR ;;
+                MODEL) sanitize "$v"; DEV_MODEL=$OUT_STR ;;
+            esac
+        done < "$DEVICE_INFO"
+    fi
 }
 
 read_algo() {
@@ -181,16 +165,19 @@ read_algo() {
     esac
 }
 
+read_markers() {
+    BOOST=0
+    if [ -e "$BOOST_FILE" ] || [ -e "$LEGACY_UNLOCK_FILE" ]; then BOOST=1; fi
+    WALL_OFF=0
+    if [ -e "$WALL_OFF_FILE" ]; then WALL_OFF=1; fi
+}
+
 target_temp() {
     if [ "$ALGO" = "pid" ]; then
         TARGET_C=$(( WALL_C - MARGIN_C ))
     else
         TARGET_C=$WALL_C
     fi
-}
-
-read_unlock() {
-    if [ -e "$UNLOCK_FILE" ]; then UNLOCK=1; else UNLOCK=0; fi
 }
 
 pid_alive() {
@@ -235,40 +222,76 @@ cooling_limited() {
     return 1
 }
 
-load_min
-load_ceil
+# 优先使用守护写下的 CPU 区列表（省掉每次 status 扫描全部热区 type）。
+load_cpu_zones() {
+    local f ok=0
+    CPU_ZONES=""
+    CPU_ZONE_KIND="cpu"
+    if [ -s "$ZONES_FILE" ]; then
+        while IFS= read -r f; do
+            [ -n "$f" ] || continue
+            CPU_ZONES="$CPU_ZONES $f"
+            [ -e "$f" ] && ok=1
+        done < "$ZONES_FILE"
+        if [ -s "$ZONE_KIND_FILE" ]; then
+            IFS= read -r CPU_ZONE_KIND < "$ZONE_KIND_FILE" 2>/dev/null
+        fi
+    fi
+    if [ "$ok" = 0 ]; then
+        tw_scan_cpu_zones
+    fi
+}
+
+# 关闭温控墙时立刻释放本模块 max 请求；守护在下一轮也会做同样的事。
+release_all_max() {
+    local ci node f
+    ci=0
+    while [ "$ci" -lt "$CL_COUNT" ]; do
+        eval "node=\$CL_NODE_$ci"
+        eval "f=\$CL_MAX_$ci"
+        if [ -e "$node/scaling_max_freq" ] && is_uint "$f" && [ "$f" -gt 0 ]; then
+            chmod 644 "$node/scaling_max_freq" 2>/dev/null
+            echo "$f" > "$node/scaling_max_freq" 2>/dev/null
+        fi
+        ci=$(( ci + 1 ))
+    done
+}
+
 load_cfg
 read_algo
-read_unlock
+read_markers
 target_temp
 version
+device_info
+tw_discover_clusters
+tw_validate_clusters
+tw_load_ceilings "$CEIL_FILE"
+load_cpu_zones
 
 case "$1" in
 status)
     now=$(date +%s 2>/dev/null)
     case "$now" in ''|*[!0-9]*) now=0 ;; esac
 
+    # 只返回 CPU 温区，避免每次 UI 轮询扫描 80+ 个 GPU/电池/充电热区
     zjson=""
+    _valid=0
+    if tw_read_cpu_temp; then
+        _valid=1
+        tc=$OUT_C
+    else
+        tc=0
+    fi
     first=1
-    maxt=""
-    sensor=0
-    for z in "$SYS"/class/thermal/thermal_zone*; do
-        [ -d "$z" ] || continue
+    for zf in $CPU_ZONES; do
+        zd=${zf%/temp}
         ty=""
-        IFS= read -r ty < "$z/type" 2>/dev/null
+        IFS= read -r ty < "$zd/type" 2>/dev/null
         t=""
-        IFS= read -r t < "$z/temp" 2>/dev/null
+        IFS= read -r t < "$zf" 2>/dev/null
         to_c "$t" || continue
         sanitize "$ty"
         ty=$OUT_STR
-        case "$ty" in
-            cpu-*)
-                if [ "$sensor" = 0 ] || [ "$OUT_C" -gt "$maxt" ]; then
-                    maxt=$OUT_C
-                fi
-                sensor=1
-                ;;
-        esac
         if [ "$first" = 1 ]; then
             first=0
             zjson="{\"type\":\"$ty\",\"temp\":$OUT_C}"
@@ -277,10 +300,10 @@ status)
         fi
     done
 
-    tc=0
     state="unknown"
-    if [ "$sensor" = 1 ]; then
-        tc=$maxt
+    if [ "$WALL_OFF" = 1 ]; then
+        state="off"
+    elif [ "$_valid" = 1 ]; then
         if [ "$tc" -ge "$WALL_C" ]; then
             state="throttling"
         elif [ "$tc" -gt "$RELEASE_C" ]; then
@@ -289,7 +312,6 @@ status)
             state="released"
         fi
     fi
-    if [ "$UNLOCK" = 1 ]; then state="unlocked"; fi
 
     read_pid "$PIDFILE"
     daemon=0
@@ -301,31 +323,32 @@ status)
     cool=0
     cooling_limited && cool=1
 
-    s_cur=""; s_max=""; s_min=""; s_gov=""
-    IFS= read -r s_cur < "$SYS/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq" 2>/dev/null
-    IFS= read -r s_max < "$SYS/devices/system/cpu/cpu0/cpufreq/scaling_max_freq" 2>/dev/null
-    IFS= read -r s_min < "$SYS/devices/system/cpu/cpu0/cpufreq/scaling_min_freq" 2>/dev/null
-    IFS= read -r s_gov < "$SYS/devices/system/cpu/cpu0/cpufreq/scaling_governor" 2>/dev/null
-    p_cur=""; p_max=""; p_min=""; p_gov=""
-    IFS= read -r p_cur < "$SYS/devices/system/cpu/cpu6/cpufreq/scaling_cur_freq" 2>/dev/null
-    IFS= read -r p_max < "$SYS/devices/system/cpu/cpu6/cpufreq/scaling_max_freq" 2>/dev/null
-    IFS= read -r p_min < "$SYS/devices/system/cpu/cpu6/cpufreq/scaling_min_freq" 2>/dev/null
-    IFS= read -r p_gov < "$SYS/devices/system/cpu/cpu6/cpufreq/scaling_governor" 2>/dev/null
-    : "${s_cur:=0}" "${s_max:=0}" "${s_min:=0}"
-    : "${p_cur:=0}" "${p_max:=0}" "${p_min:=0}"
-    is_uint "$s_cur" || s_cur=0
-    is_uint "$s_max" || s_max=0
-    is_uint "$s_min" || s_min=0
-    is_uint "$p_cur" || p_cur=0
-    is_uint "$p_max" || p_max=0
-    is_uint "$p_min" || p_min=0
-    sanitize "$s_gov"; s_gov=$OUT_STR
-    sanitize "$p_gov"; p_gov=$OUT_STR
+    cjson=""
+    ci=0
+    while [ "$ci" -lt "$CL_COUNT" ]; do
+        eval "_cpu=\$CL_CPU_$ci"
+        eval "_cpus=\$CL_CPUS_$ci"
+        eval "_node=\$CL_NODE_$ci"
+        eval "_absmax=\$CL_MAX_$ci"
+        eval "_cceil=\$CL_CEIL_$ci"
+        if [ "$BOOST" = 1 ]; then _eff=$_absmax; else _eff=$_cceil; fi
+        s_cur=""; s_max=""; s_min=""; s_gov=""
+        IFS= read -r s_cur < "$_node/scaling_cur_freq" 2>/dev/null
+        IFS= read -r s_max < "$_node/scaling_max_freq" 2>/dev/null
+        IFS= read -r s_min < "$_node/scaling_min_freq" 2>/dev/null
+        IFS= read -r s_gov < "$_node/scaling_governor" 2>/dev/null
+        is_uint "$s_cur" || s_cur=0
+        is_uint "$s_max" || s_max=0
+        is_uint "$s_min" || s_min=0
+        sanitize "$s_gov"; s_gov=$OUT_STR
+        _cpus=$(printf '%s' "$_cpus" | tr ' ' ',')
+        if [ "$ci" -gt 0 ]; then cjson="$cjson,"; fi
+        cjson="$cjson{\"cpu\":$_cpu,\"cpus\":\"$_cpus\",\"cur\":$s_cur,\"max\":$s_max,\"min\":$s_min,\"ceil\":$_eff,\"base_ceil\":$_cceil,\"abs_max\":$_absmax,\"gov\":\"$s_gov\"}"
+        ci=$(( ci + 1 ))
+    done
 
-    printf '{"ts":%s,"version":"%s","wall":%s,"wall_min":%s,"wall_max":%s,"release":%s,"interval":%s,"algo":"%s","margin":%s,"target":%s,"unlock":%s,"daemon":%s,"watchdog":%s,"sensor":%s,"cool":%s,"cpu_temp":%s,"state":"%s","freq":{"silver":{"cur":%s,"max":%s,"min":%s,"ceil":%s,"gov":"%s"},"prime":{"cur":%s,"max":%s,"min":%s,"ceil":%s,"gov":"%s"}},"zones":[%s]}\n' \
-        "$now" "$VER" "$WALL_C" "$MIN_WALL" "$MAX_WALL" "$RELEASE_C" "$INTERVAL" "$ALGO" "$MARGIN_C" "$TARGET_C" "$UNLOCK" "$daemon" "$wd" "$sensor" "$cool" "$tc" "$state" \
-        "$s_cur" "$s_max" "$s_min" "$SILVER_CEIL" "$s_gov" \
-        "$p_cur" "$p_max" "$p_min" "$PRIME_CEIL" "$p_gov" "$zjson"
+    printf '{"ts":%s,"version":"%s","wall":%s,"wall_min":%s,"wall_max":%s,"release":%s,"interval":%s,"algo":"%s","margin":%s,"target":%s,"boost":%s,"wall_off":%s,"daemon":%s,"watchdog":%s,"sensor":%s,"sensor_kind":"%s","cool":%s,"cpu_temp":%s,"state":"%s","device":{"soc":"%s","model":"%s"},"clusters":[%s],"zones":[%s]}\n' \
+        "$now" "$VER" "$WALL_C" "$MIN_WALL" "$MAX_WALL" "$RELEASE_C" "$INTERVAL" "$ALGO" "$MARGIN_C" "$TARGET_C" "$BOOST" "$WALL_OFF" "$daemon" "$wd" "$_valid" "$CPU_ZONE_KIND" "$cool" "$tc" "$state" "$DEV_SOC" "$DEV_MODEL" "$cjson" "$zjson"
     ;;
 
 set)
@@ -344,33 +367,63 @@ set)
     [ "$rel" -lt 40 ] && rel=40
     if printf 'WALL_C=%s\nRELEASE_C=%s\nINTERVAL=%s\nMARGIN_C=%s\n' "$wall" "$rel" "$INTERVAL" "$MARGIN_C" > "$CFG.tmp" 2>/dev/null && \
        mv -f "$CFG.tmp" "$CFG" 2>/dev/null; then
-        printf '{"ok":true,"wall":%s,"release":%s}\n' "$wall" "$rel"
+        printf '{"ok":true,"wall":%s,"release":%s,"target":%s}\n' "$wall" "$rel" "$(( wall - MARGIN_C ))"
     else
         rm -f "$CFG.tmp" 2>/dev/null
         echo '{"ok":false,"err":"write_failed"}'
     fi
     ;;
 
-set-unlock)
-    u=$2
-    case "$u" in
+set-wall)
+    v=$2
+    case "$v" in
         on|1)
-            if : > "$UNLOCK_FILE" 2>/dev/null; then
-                echo '{"ok":true,"unlock":1}'
+            rm -f "$WALL_OFF_FILE" 2>/dev/null
+            if [ -e "$WALL_OFF_FILE" ]; then
+                echo '{"ok":false,"err":"remove_failed"}'
+            else
+                echo '{"ok":true,"wall_off":0}'
+            fi
+            ;;
+        off|0)
+            if test_running; then
+                echo '{"ok":false,"err":"test_running"}'
+                exit 0
+            fi
+            if : > "$WALL_OFF_FILE" 2>/dev/null; then
+                release_all_max
+                echo '{"ok":true,"wall_off":1}'
+            else
+                echo '{"ok":false,"err":"write_failed"}'
+            fi
+            ;;
+        *)
+            echo '{"ok":false,"err":"bad_wall_switch"}'
+            ;;
+    esac
+    ;;
+
+set-boost|set-unlock)
+    v=$2
+    case "$v" in
+        on|1)
+            if : > "$BOOST_FILE" 2>/dev/null; then
+                rm -f "$LEGACY_UNLOCK_FILE" 2>/dev/null
+                printf '{"ok":true,"boost":1,"unlock":1}\n'
             else
                 echo '{"ok":false,"err":"write_failed"}'
             fi
             ;;
         off|0)
-            rm -f "$UNLOCK_FILE" 2>/dev/null
-            if [ -e "$UNLOCK_FILE" ]; then
+            rm -f "$BOOST_FILE" "$LEGACY_UNLOCK_FILE" 2>/dev/null
+            if [ -e "$BOOST_FILE" ] || [ -e "$LEGACY_UNLOCK_FILE" ]; then
                 echo '{"ok":false,"err":"remove_failed"}'
             else
-                echo '{"ok":true,"unlock":0}'
+                echo '{"ok":true,"boost":0,"unlock":0}'
             fi
             ;;
         *)
-            echo '{"ok":false,"err":"bad_unlock"}'
+            echo '{"ok":false,"err":"bad_boost"}'
             ;;
     esac
     ;;
@@ -396,8 +449,8 @@ test-start)
         echo '{"ok":false,"err":"daemon_down"}'
         exit 0
     fi
-    if [ -e "$UNLOCK_FILE" ]; then
-        echo '{"ok":false,"err":"unlock_on"}'
+    if [ -e "$WALL_OFF_FILE" ]; then
+        echo '{"ok":false,"err":"wall_off"}'
         exit 0
     fi
     if test_running; then
@@ -467,8 +520,9 @@ test-status)
     ;;
 
 components)
-    echo "=== thermal_wall v$VER ==="
-    echo "wall=$WALL_C release=$RELEASE_C margin=$MARGIN_C target=$TARGET_C algo=$ALGO unlock=$UNLOCK interval=$INTERVAL"
+    echo "=== 用户态 CPU 温控墙 v$VER ==="
+    echo "wall=$WALL_C release=$RELEASE_C margin=$MARGIN_C target=$TARGET_C algo=$ALGO boost=$BOOST wall_off=$WALL_OFF interval=$INTERVAL"
+    echo "device=$DEV_SOC model=$DEV_MODEL clusters=$CL_COUNT"
     read_pid "$PIDFILE"
     if pid_alive "$OUT_PID" "thermal_daemon.sh"; then
         echo "daemon=$OUT_PID (running)"
@@ -481,13 +535,35 @@ components)
     else
         echo "watchdog=${OUT_PID:-none} (not running)"
     fi
-    echo "ceil: silver=$SILVER_CEIL prime=$PRIME_CEIL"
-    for c in 0 6; do
-        _node="$SYS/devices/system/cpu/cpu$c/cpufreq/scaling_max_freq"
-        if [ -e "$_node" ]; then
-            _perm=$(stat -c '%a %U:%G' "$_node" 2>/dev/null)
-            echo "cpu$c scaling_max_freq perm=${_perm:-unknown}"
-        fi
+    echo
+    echo "=== clusters (auto-detected) ==="
+    ci=0
+    while [ "$ci" -lt "$CL_COUNT" ]; do
+        eval "_cpu=\$CL_CPU_$ci"
+        eval "_cpus=\$CL_CPUS_$ci"
+        eval "_node=\$CL_NODE_$ci"
+        eval "_absmax=\$CL_MAX_$ci"
+        eval "_amin=\$CL_MIN_$ci"
+        eval "_cceil=\$CL_CEIL_$ci"
+        if [ "$BOOST" = 1 ]; then _eff=$_absmax; else _eff=$_cceil; fi
+        echo "cluster$ci cpu=$_cpu cpus=[$_cpus] abs_max=$_absmax abs_min=$_amin cfg_ceil=$_cceil eff_ceil=$_eff"
+        ci=$(( ci + 1 ))
+    done
+    echo
+    echo "=== cpufreq ==="
+    ci=0
+    while [ "$ci" -lt "$CL_COUNT" ]; do
+        eval "_cpu=\$CL_CPU_$ci"
+        eval "_node=\$CL_NODE_$ci"
+        gov=""; cur=""; mx=""; mn=""; imax=""; imin=""
+        IFS= read -r gov < "$_node/scaling_governor" 2>/dev/null
+        IFS= read -r cur < "$_node/scaling_cur_freq" 2>/dev/null
+        IFS= read -r mx < "$_node/scaling_max_freq" 2>/dev/null
+        IFS= read -r mn < "$_node/scaling_min_freq" 2>/dev/null
+        IFS= read -r imax < "$_node/cpuinfo_max_freq" 2>/dev/null
+        IFS= read -r imin < "$_node/cpuinfo_min_freq" 2>/dev/null
+        echo "cpu$_cpu gov=$gov cur=$cur max=$mx min=$mn cpuinfo_max=$imax cpuinfo_min=$imin"
+        ci=$(( ci + 1 ))
     done
     echo
 
@@ -514,50 +590,36 @@ components)
     done
     echo
 
-    echo "=== cpu zones trips ==="
+    echo "=== CPU zones trips ==="
     _lows=0
     _lowex=""
-    for z in "$SYS"/class/thermal/thermal_zone*; do
-        [ -d "$z" ] || continue
+    _seen_types=""
+    for zf in $CPU_ZONES; do
+        zd=${zf%/temp}
         ty=""
-        IFS= read -r ty < "$z/type" 2>/dev/null
-        case "$ty" in
-            cpu-*)
-                t=""
-                IFS= read -r t < "$z/temp" 2>/dev/null
-                to_c "$t" && _tstr="${OUT_C}C" || _tstr="?"
-                echo "[$ty] temp=$_tstr"
-                for tp in "$z"/trip_point_*_temp; do
-                    [ -f "$tp" ] || continue
-                    _idx=${tp##*trip_point_}
-                    _idx=${_idx%_temp}
-                    _val=""
-                    IFS= read -r _val < "$tp" 2>/dev/null
-                    _tty=""
-                    IFS= read -r _tty < "${tp%_temp}_type" 2>/dev/null
-                    if to_c "$_val"; then
-                        echo "  trip$_idx=${OUT_C}C type=${_tty:-?}"
-                        if [ "$_idx" = 0 ] && [ "$OUT_C" -lt "$WALL_C" ]; then
-                            _lows=$(( _lows + 1 ))
-                            [ -z "$_lowex" ] && _lowex="$ty=${OUT_C}C"
-                        fi
-                    fi
-                done
-                ;;
-        esac
-    done
-    echo
-
-    echo "=== cpufreq ==="
-    for c in 0 6; do
-        gov=""; cur=""; mx=""; mn=""; imax=""; imin=""
-        IFS= read -r gov < "$SYS/devices/system/cpu/cpu$c/cpufreq/scaling_governor" 2>/dev/null
-        IFS= read -r cur < "$SYS/devices/system/cpu/cpu$c/cpufreq/scaling_cur_freq" 2>/dev/null
-        IFS= read -r mx < "$SYS/devices/system/cpu/cpu$c/cpufreq/scaling_max_freq" 2>/dev/null
-        IFS= read -r mn < "$SYS/devices/system/cpu/cpu$c/cpufreq/scaling_min_freq" 2>/dev/null
-        IFS= read -r imax < "$SYS/devices/system/cpu/cpu$c/cpufreq/cpuinfo_max_freq" 2>/dev/null
-        IFS= read -r imin < "$SYS/devices/system/cpu/cpu$c/cpufreq/cpuinfo_min_freq" 2>/dev/null
-        echo "cpu$c gov=$gov cur=$cur max=$mx min=$mn cpuinfo_max=$imax cpuinfo_min=$imin"
+        IFS= read -r ty < "$zd/type" 2>/dev/null
+        case " $_seen_types " in *" $ty "*) continue ;; esac
+        _seen_types="$_seen_types $ty"
+        t=""
+        IFS= read -r t < "$zf" 2>/dev/null
+        to_c "$t" && _tstr="${OUT_C}C" || _tstr="?"
+        echo "[$ty] temp=$_tstr"
+        for tp in "$zd"/trip_point_*_temp; do
+            [ -f "$tp" ] || continue
+            _idx=${tp##*trip_point_}
+            _idx=${_idx%_temp}
+            _val=""
+            IFS= read -r _val < "$tp" 2>/dev/null
+            _tty=""
+            IFS= read -r _tty < "${tp%_temp}_type" 2>/dev/null
+            if to_c "$_val"; then
+                echo "  trip$_idx=${OUT_C}C type=${_tty:-?}"
+                if [ "$_idx" = 0 ] && [ "$OUT_C" -lt "$WALL_C" ]; then
+                    _lows=$(( _lows + 1 ))
+                    [ -z "$_lowex" ] && _lowex="$ty=${OUT_C}C"
+                fi
+            fi
+        done
     done
     echo
 
@@ -579,8 +641,8 @@ components)
 
     echo "=== known performance / dangerous modules ==="
     for m in uperf encore thermal_restore_16; do
-        if [ -d "$MODS/$m" ]; then
-            if [ -e "$MODS/$m/disable" ]; then
+        if [ -d "${TW_MODS:-/data/adb/modules}/$m" ]; then
+            if [ -e "${TW_MODS:-/data/adb/modules}/$m/disable" ]; then
                 echo "$m: installed, disabled"
             else
                 echo "$m: installed, ENABLED"
@@ -593,19 +655,38 @@ components)
 
     echo "=== alerts ==="
     _alert=0
+    if [ "$CL_COUNT" -eq 0 ]; then
+        echo "[!] 未发现可用 cpufreq policy：请把本报告发给开发者以补充机型适配。"
+        _alert=1
+    fi
+    if [ "$CPU_ZONE_KIND" = "none" ]; then
+        echo "[!] 未发现 CPU 温度区（cpu-*/cpuN*/mtktscpu 或 cpuss 回退）：本模块不会写入频率。"
+        _alert=1
+    fi
     if [ "$_lows" -gt 0 ]; then
-        echo "[!] $_lows 个 cpu-* 温区 trip0 低于温度墙 ${WALL_C}C（例：$_lowex）。可能由系统或第三方调校程序动态写入，可能导致比本模块更早的限频。"
+        echo "[!] $_lows 个 CPU 温区 trip0 低于温度墙 ${WALL_C}C（例：$_lowex）。可能由系统或第三方调校程序动态写入，可能导致比本模块更早的限频。"
         _alert=1
     fi
     if [ -n "$_cpu_cool" ]; then
         echo "[!] 系统 cpufreq cooling 正在限频：$_cpu_cool（本模块会遵守，不会抬高）"
         _alert=1
     fi
+    if [ "$WALL_OFF" = 1 ]; then
+        echo "[!] 温控墙已关闭（wall_off）：本模块停止调节；系统自身温控仍生效。"
+        _alert=1
+    fi
+    if [ "$BOOST" = 1 ]; then
+        echo "[i] 高性能模式开启：请求各集群最高频，温度墙仍生效。"
+    fi
+    if [ "$CPU_ZONE_KIND" = "fallback" ]; then
+        echo "[!] 未发现 CPU 专用结温区，正在使用 cpuss/soc 回退传感器；请把本报告发给开发者以补充机型支持。"
+        _alert=1
+    fi
     if [ -f "$DIR/web_server.sh" ]; then
         echo "[!] 旧版 web_server.sh 仍存在（将被 service.sh 清理）"
         _alert=1
     fi
-    if [ -d "$MODS/thermal_restore_16" ] && [ ! -e "$MODS/thermal_restore_16/disable" ]; then
+    if [ -d "${TW_MODS:-/data/adb/modules}/thermal_restore_16" ] && [ ! -e "${TW_MODS:-/data/adb/modules}/thermal_restore_16/disable" ]; then
         echo "[!] thermal_restore_16 已启用：可能导致卡第二屏，请卸载后再测试本模块"
         _alert=1
     fi
@@ -644,6 +725,6 @@ log)
     ;;
 
 *)
-    echo "usage: thermal_ctl.sh status|set <wall>|set-algo <pid|legacy>|set-unlock <on|off>|test-start|test-status|test-stop|components|log"
+    echo "usage: thermal_ctl.sh status|set <wall>|set-algo <pid|legacy>|set-boost <on|off>|set-wall <on|off>|test-start|test-status|test-stop|components|log"
     ;;
 esac

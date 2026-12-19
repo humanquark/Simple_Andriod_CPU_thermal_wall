@@ -1,10 +1,12 @@
 #!/system/bin/sh
-# thermal_test.sh v4.2.0 — 内置简易烤机自检
+# thermal_test.sh v4.5.0 — 内置简易烤机自检
 # 由 WebUI 的 test-start 在后台启动；短时满载，测量：
 #   - 是否越过用户温度墙
 #   - 越墙后多久把有效 max 压到最低（控制响应，目标 500ms）
 #   - 温度多久回到墙以下（带载 / 停载后）
 # 结果写入 test.json；运行中状态写入 test.status。
+# 4.5：不再因温度超过“安全上限”自动停载；仍有阶段最长时长与用户停止；
+# 按实际发现的全部 CPU 集群检测降频控制；关闭温控墙时拒绝测试。
 # 这是测试工具，不参与日常温控；日常控制仍是 thermal_daemon.sh。
 
 PATH=/system/bin:/system/xbin:/vendor/bin:/odm/bin:$PATH
@@ -17,9 +19,10 @@ case "$0" in
 esac
 DIR="$MODDIR"
 SYS=${TW_SYS:-/sys}
+. "$DIR/thermal_lib.sh"
 CFG="$DIR/config"
 ALGO_FILE="$DIR/algo"
-UNLOCK_FILE="$DIR/unlock"
+WALL_OFF_FILE="$DIR/wall_off"
 DAEMON_PID="$DIR/daemon.pid"
 TPID="$DIR/test.pid"
 STATUS="$DIR/test.status"
@@ -35,12 +38,10 @@ RECOVER_AFTER_STOP_MS=5000
 MAX_TOTAL_MS=30000
 STATUS_EVERY_MS=500
 TIME_PERIOD_MS=2000000000
-SAFETY_OVER_C=6
-SAFETY_ABS_C=103
 
 WALL_C=95
 RELEASE_C=85
-MARGIN_C=2
+MARGIN_C=1
 ALGO="pid"
 TARGET_C=93
 START_C=0
@@ -64,10 +65,9 @@ REASON=""
 ADVICE=""
 PHASE="preparing"
 T_MC=0
-MAX0=0
-MAX6=0
-MIN0=0
-MIN6=0
+MAX_JSON=""
+ALL_READ=0
+ALL_MIN=0
 
 is_uint() {
     case "$1" in
@@ -113,7 +113,7 @@ ms_diff() {
 }
 
 read_cfg() {
-    local w=95 r=85 m=2 k v
+    local w=95 r=85 m=1 k v
     if [ -f "$CFG" ]; then
         while IFS='=' read -r k v; do
             case "$k" in
@@ -162,34 +162,13 @@ daemon_alive() {
 }
 
 scan_zones() {
-    local list="" z ty
-    for z in "$SYS"/class/thermal/thermal_zone*; do
-        [ -d "$z" ] || continue
-        ty=""
-        IFS= read -r ty < "$z/type" 2>/dev/null
-        case "$ty" in
-            cpu-*) list="$list $z" ;;
-        esac
-    done
-    CPU_ZONES=$list
+    tw_scan_cpu_zones
 }
 
-# 读取所有 cpu-* 结温的最高毫摄氏度到 OUT_TMC；成功返回 0
+# 读取已发现 CPU 区的最高毫摄氏度到 OUT_TMC；成功返回 0
 read_temp_max() {
-    local z t n best=""
-    for z in $CPU_ZONES; do
-        t=""
-        IFS= read -r t < "$z/temp" 2>/dev/null
-        case "$t" in
-            ''|-) continue ;;
-            -*) n=${t#-}; case "$n" in ''|*[!0-9]*) continue ;; esac ;;
-            *) case "$t" in *[!0-9]*) continue ;; esac ;;
-        esac
-        [ "$t" -le -100000 ] && continue
-        if [ -z "$best" ] || [ "$t" -gt "$best" ]; then best=$t; fi
-    done
-    [ -n "$best" ] || return 1
-    OUT_TMC=$best
+    tw_read_cpu_temp || return 1
+    OUT_TMC=$OUT_MC
     return 0
 }
 
@@ -198,6 +177,31 @@ read_u() {
     IFS= read -r v < "$1" 2>/dev/null
     is_uint "$v" || return 1
     OUT_U=$v
+    return 0
+}
+
+# 读取所有集群的 scaling_max/min：MAX_JSON 用于 test.status，
+# ALL_MIN 只有全部集群都读成功且 max<=min 时才为 1。
+read_cluster_snapshot() {
+    local i node mx mn mj="" allmin=1
+    i=0
+    while [ "$i" -lt "$CL_COUNT" ]; do
+        eval "node=\$CL_NODE_$i"
+        mx=""; mn=""
+        IFS= read -r mx < "$node/scaling_max_freq" 2>/dev/null
+        IFS= read -r mn < "$node/scaling_min_freq" 2>/dev/null
+        if ! is_uint "$mx" || ! is_uint "$mn"; then
+            ALL_READ=0
+            ALL_MIN=0
+            return 1
+        fi
+        [ "$mx" -gt "$mn" ] && allmin=0
+        mj="${mj:+$mj,}$mx"
+        i=$(( i + 1 ))
+    done
+    MAX_JSON=$mj
+    ALL_READ=1
+    ALL_MIN=$allmin
     return 0
 }
 
@@ -228,8 +232,8 @@ cleanup() {
 }
 
 write_status() {
-    printf '{"running":true,"phase":"%s","elapsed_ms":%s,"temp_c":%s,"peak_c":%s,"wall":%s,"max":[%s,%s],"crossed":%s,"control_ms":%s,"recover_ms":%s}\n' \
-        "$PHASE" "$ELAPSED_MS" "$(( T_MC / 1000 ))" "$PEAK_C" "$WALL_C" "$MAX0" "$MAX6" \
+    printf '{"running":true,"phase":"%s","elapsed_ms":%s,"temp_c":%s,"peak_c":%s,"wall":%s,"max":[%s],"crossed":%s,"control_ms":%s,"recover_ms":%s}\n' \
+        "$PHASE" "$ELAPSED_MS" "$(( T_MC / 1000 ))" "$PEAK_C" "$WALL_C" "$MAX_JSON" \
         "$CROSSED" "$CONTROL_MS" "$RECOVER_MS" > "$STATUS.tmp" 2>/dev/null && \
         mv -f "$STATUS.tmp" "$STATUS" 2>/dev/null
 }
@@ -265,16 +269,21 @@ rm -f "$LOADPIDS" "$STATUS" "$STATUS.tmp" "$RESULT" "$RESULT.tmp" 2>/dev/null
 
 read_cfg
 read_algo
+tw_discover_clusters
+tw_validate_clusters
 
-if [ -e "$UNLOCK_FILE" ]; then
-    early_error "当前处于最大频率解锁模式，温控墙未启用" "先在 WebUI 关闭“解锁最大频率”，再运行烤机自检。"
+if [ -e "$WALL_OFF_FILE" ]; then
+    early_error "温控墙已关闭，无法测试降频响应" "先在 WebUI 点顶部状态打开温控墙，再运行烤机自检。"
 fi
 if ! daemon_alive; then
     early_error "守护进程未运行，无法测试温控墙" "请在 WebUI 确认守护为运行中；必要时重启模块后再测。"
 fi
+if [ "$CL_COUNT" -eq 0 ]; then
+    early_error "找不到可用的 cpufreq 集群" "请把本报告和 WebUI 诊断数据发给开发者，以便补充机型适配。"
+fi
 scan_zones
 if [ -z "$CPU_ZONES" ]; then
-    early_error "找不到 cpu-* 温度传感器" "请检查设备热区/重启后再试。"
+    early_error "找不到 CPU 温度传感器" "请检查设备热区/重启后再试；把报告发给开发者以补充机型适配。"
 fi
 if ! read_temp_max; then
     early_error "读取 CPU 温度失败" "请检查热区/重启后再试；把本报告发给开发者。"
@@ -285,23 +294,14 @@ PEAK_MC=$OUT_TMC
 T_MC=$OUT_TMC
 
 WALL_MC=$(( WALL_C * 1000 ))
-SAFETY_MC=$(( (WALL_C + SAFETY_OVER_C) * 1000 ))
-[ "$SAFETY_MC" -gt $(( SAFETY_ABS_C * 1000 )) ] && SAFETY_MC=$(( SAFETY_ABS_C * 1000 ))
-if [ "$START_C" -ge $(( WALL_C - 1 )) ]; then
-    early_error "当前温度 ${START_C}℃ 已接近温度墙 ${WALL_C}℃，无法安全测试" "等温度降下来后再试。"
-fi
-if [ "$SAFETY_MC" -le "$WALL_MC" ]; then
-    early_error "温度墙 ${WALL_C}℃ 太高，测试安全上限只有 ${SAFETY_ABS_C}℃，无法安全越墙测试" "请先把温度墙设低一些。"
-fi
 
 # 初始 max 快照；系统可能已经在限频
 ALREADY_MIN=0
-_got=0
-if read_u "$SYS/devices/system/cpu/cpu0/cpufreq/scaling_max_freq"; then MAX0=$OUT_U; _got=$(( _got + 1 )); fi
-if read_u "$SYS/devices/system/cpu/cpu6/cpufreq/scaling_max_freq"; then MAX6=$OUT_U; _got=$(( _got + 1 )); fi
-if read_u "$SYS/devices/system/cpu/cpu0/cpufreq/scaling_min_freq"; then MIN0=$OUT_U; _got=$(( _got + 1 )); fi
-if read_u "$SYS/devices/system/cpu/cpu6/cpufreq/scaling_min_freq"; then MIN6=$OUT_U; _got=$(( _got + 1 )); fi
-if [ "$_got" -eq 4 ] && [ "$MAX0" -le "$MIN0" ] && [ "$MAX6" -le "$MIN6" ]; then ALREADY_MIN=1; fi
+if read_cluster_snapshot; then
+    [ "$ALL_MIN" = 1 ] && ALREADY_MIN=1
+else
+    MAX_JSON=""
+fi
 DAEMON_OK=1
 
 echo "test started: wall=$WALL_C target=$TARGET_C algo=$ALGO start=${START_C}C" >> "$LOG"
@@ -350,20 +350,8 @@ while :; do
         PEAK_C=$(( PEAK_MC / 1000 ))
     fi
 
-    _ok=1
-    if read_u "$SYS/devices/system/cpu/cpu0/cpufreq/scaling_max_freq"; then MAX0=$OUT_U; else _ok=0; fi
-    if read_u "$SYS/devices/system/cpu/cpu6/cpufreq/scaling_max_freq"; then MAX6=$OUT_U; else _ok=0; fi
-    if read_u "$SYS/devices/system/cpu/cpu0/cpufreq/scaling_min_freq"; then MIN0=$OUT_U; else _ok=0; fi
-    if read_u "$SYS/devices/system/cpu/cpu6/cpufreq/scaling_min_freq"; then MIN6=$OUT_U; else _ok=0; fi
-
-    if [ "$STOPPED" = 0 ] && [ "$T_MC" -ge "$SAFETY_MC" ]; then
-        SAFETY_ABORT=1
-        stop_load
-        STOPPED=1
-        STOP_MS=$NOW
-        PHASE="done"
-        break
-    fi
+    _ok=0
+    if read_cluster_snapshot; then _ok=1; fi
 
     if [ "$CROSSED" = 0 ] && [ "$T_MC" -ge "$WALL_MC" ]; then
         CROSSED=1
@@ -373,7 +361,7 @@ while :; do
     fi
 
     if [ "$CROSSED" = 1 ] && [ "$CONTROL_MS" -lt 0 ] && [ "$STOPPED" = 0 ] && [ "$_ok" = 1 ]; then
-        if [ "$MAX0" -le "$MIN0" ] && [ "$MAX6" -le "$MIN6" ]; then
+        if [ "$ALL_MIN" = 1 ]; then
             ms_diff "$NOW" "$CROSS_MS"
             CONTROL_MS=$OUT_D
             echo "control applied at ${CONTROL_MS}ms after crossing" >> "$LOG"
@@ -451,10 +439,6 @@ if [ "$READ_FAIL" = 1 ]; then
     VERDICT="error"
     REASON="测试过程中读取 CPU 温度失败"
     ADVICE="请检查热区/重启后再试；把本报告和 WebUI 诊断数据发给开发者。"
-elif [ "$SAFETY_ABORT" = 1 ]; then
-    VERDICT="fail"
-    REASON="测试中温度超过安全上限，已自动停止负载"
-    ADVICE="请确认温控墙/守护状态；不要在高墙值下反复测试；把本报告发给开发者。"
 elif [ "$CROSSED" = 1 ]; then
     if [ "$CONTROL_MS" -ge 0 ] && [ "$CONTROL_MS" -le 500 ]; then
         if [ "$RECOVER_MS" -ge 0 ] && [ "$RECOVER_MS" -le 500 ]; then
@@ -477,7 +461,7 @@ elif [ "$CROSSED" = 1 ]; then
     else
         VERDICT="fail"
         REASON="越墙后 500ms 内未把有效 max 压到最低（control_ms=${CONTROL_MS}）"
-        ADVICE="温控墙可能未生效：检查守护/权限/是否解锁；把本报告和 WebUI 诊断数据发给开发者；可临时切回旧版线性算法对比。"
+        ADVICE="温控墙可能未生效：检查守护/权限/温控墙是否被关闭；把本报告和 WebUI 诊断数据发给开发者；可临时切回旧版线性算法对比。"
     fi
 else
     if [ "$PEAK_C" -ge $(( WALL_C - 5 )) ]; then

@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# thermal_wall service v4.2.0 — 开机启动看门狗（WebUI 由管理器打开，无 HTTP 服务）
+# userspace thermal wall service v4.5.0 — 开机启动看门狗
 
 PATH=/system/bin:/system/xbin:/vendor/bin:/odm/bin:$PATH
 export PATH
@@ -67,7 +67,34 @@ sleep 1
 
 # 3) 清理旧版本遗留文件/pid/测试快照，避免误判
 rm -f "$PIDFILE" "$WDPID" "$STOP" "$DIR/web_server.sh" "$DIR/web_server.pid" "$DIR/status.json" \
-      "$DIR/test.json" "$DIR/test.status" "$DIR/test.pid" "$DIR/test_load.pid" "$DIR/test.log" 2>/dev/null
+      "$DIR/test.json" "$DIR/test.status" "$DIR/test.pid" "$DIR/test_load.pid" "$DIR/test.log" \
+      "$DIR/zones.list" "$DIR/zones.kind" 2>/dev/null
+
+# 4.2 的 unlock 是“暂停温控墙”；4.5 改为“高性能模式，墙继续生效”。
+# 升级后保留开关状态，但含义按 4.5 执行。
+if [ -e "$DIR/unlock" ]; then
+    : > "$DIR/boost" 2>/dev/null
+    rm -f "$DIR/unlock" 2>/dev/null
+fi
+
+# 4.5 把默认目标余量从 2℃收紧到 1℃（目标=墙-1），以解决“频率落过低”。
+# 只对尚未标记为 4.5 的旧配置且 MARGIN_C 恰为旧默认 2 时迁移一次；
+# 用户后续手动改过则不再自动改。只替换 MARGIN_C 这一行，保留其余配置。
+if [ ! -f "$DIR/.v45" ]; then
+    if [ -f "$DIR/config" ]; then
+        _old_m=$(sed -n 's/^MARGIN_C=//p' "$DIR/config" 2>/dev/null | head -n 1)
+        if [ "$_old_m" = "2" ]; then
+            while IFS='=' read -r _k _v; do
+                [ -n "$_k" ] || continue
+                [ "$_k" = "MARGIN_C" ] && _v=1
+                printf '%s=%s\n' "$_k" "$_v"
+            done < "$DIR/config" > "$DIR/config.tmp" 2>/dev/null && \
+                mv -f "$DIR/config.tmp" "$DIR/config" 2>/dev/null && \
+                log_now "config migrated: MARGIN_C 2 -> 1 (v4.5 default)"
+        fi
+    fi
+    : > "$DIR/.v45" 2>/dev/null
+fi
 
 # 4) 启动看门狗，由它拉起并看护 daemon
 if command -v nohup >/dev/null 2>&1; then
