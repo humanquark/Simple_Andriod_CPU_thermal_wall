@@ -168,6 +168,21 @@
 6. 升级后首次启动会把旧 `unlock` 转为 `boost`，并把旧默认 `MARGIN_C=2` 迁移为
    1（只迁移一次，之后手改不自动改）。
 
+## GitHub 上传
+
+- 远程：`origin https://github.com/humanquark/Simple_Andriod_CPU_thermal_wall.git`
+- 本地 `main` 已跟踪 `origin/main`，标签 `v4.1.1`/`v4.2.0`/`v4.5.0` 已推送。
+- 本机 token 保存在 `/root/workspace/.github-token`（chmod 600，不在仓库内）。
+- 更新后运行仓库根目录的 `./push-github.sh`，会推送 `main` 与全部标签；也可手动：
+
+```sh
+TOKEN=$(cat /root/workspace/.github-token)
+AUTH=$(printf 'humanquark:%s' "$TOKEN" | base64 -w0)
+git -c credential.helper= -c "http.extraHeader=Authorization: Basic $AUTH" push origin main --tags
+```
+
+- `push-github.sh` 已被 `.gitignore` 忽略，不会上传 token 或辅助脚本。
+
 ## 配置文件
 
 | 文件 | 说明 |
