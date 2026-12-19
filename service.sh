@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# userspace thermal wall service v0.5.0-pre6 — 开机启动看门狗
+# userspace thermal wall service v0.5.0-pre7 — 开机启动看门狗
 
 PATH=/system/bin:/system/xbin:/vendor/bin:/odm/bin:$PATH
 export PATH
@@ -46,6 +46,20 @@ mkdir -p "$DIR" 2>/dev/null
 
 log_now "service.sh starting"
 
+# 0) 清理旧版本遗留：4.0.0 曾通过 post-fs-data.sh 加载 thermal_wall.ko，
+# 它的旧 uninstall 不卸载内核模块，导致卸载后频率仍被 QoS 限制。
+rm -rf "$DIR/kernel" "$DIR/post-fs-data.sh" "$DIR/web_server.sh" "$DIR/webui" 2>/dev/null
+if grep -q '^thermal_wall ' /proc/modules 2>/dev/null || [ -d /sys/module/thermal_wall ]; then
+    log_now "legacy kernel module thermal_wall loaded; unloading"
+    command -v rmmod >/dev/null 2>&1 && rmmod thermal_wall 2>/dev/null
+    if grep -q '^thermal_wall ' /proc/modules 2>/dev/null || [ -d /sys/module/thermal_wall ]; then
+        /system/bin/rmmod thermal_wall 2>/dev/null
+    fi
+    if grep -q '^thermal_wall ' /proc/modules 2>/dev/null || [ -d /sys/module/thermal_wall ]; then
+        log_now "WARN: legacy thermal_wall kernel module still loaded; reboot may be required"
+    fi
+fi
+
 # 1) 通知旧看门狗退出（其退出清理会顺带停掉旧守护），并精准按 PID 停旧实例
 : > "$STOP" 2>/dev/null
 kill_pidfile "$WDPID" "thermal_watchdog.sh"
@@ -54,14 +68,22 @@ kill_pidfile "$PIDFILE" "thermal_daemon.sh"
 # 2) 按完整路径兜底清理旧版本遗留进程（v0.4.0 的 web_server 等）
 pkill -f "$DIR/thermal_watchdog.sh" 2>/dev/null
 pkill -f "$DIR/thermal_daemon.sh" 2>/dev/null
+pkill -f "thermal_watchdog.sh" 2>/dev/null
+pkill -f "thermal_daemon.sh" 2>/dev/null
 pkill -f "$DIR/web_server.sh" 2>/dev/null
+pkill -f "web_server.sh" 2>/dev/null
 pkill -f "$DIR/thermal_test.sh" 2>/dev/null
+pkill -f "thermal_test.sh" 2>/dev/null
 pkill -f "thermal_wall_stress" 2>/dev/null
 sleep 1
 pkill -9 -f "$DIR/thermal_watchdog.sh" 2>/dev/null
 pkill -9 -f "$DIR/thermal_daemon.sh" 2>/dev/null
+pkill -9 -f "thermal_watchdog.sh" 2>/dev/null
+pkill -9 -f "thermal_daemon.sh" 2>/dev/null
 pkill -9 -f "$DIR/web_server.sh" 2>/dev/null
+pkill -9 -f "web_server.sh" 2>/dev/null
 pkill -9 -f "$DIR/thermal_test.sh" 2>/dev/null
+pkill -9 -f "thermal_test.sh" 2>/dev/null
 pkill -9 -f "thermal_wall_stress" 2>/dev/null
 sleep 1
 
@@ -69,7 +91,9 @@ sleep 1
 rm -f "$PIDFILE" "$WDPID" "$STOP" "$DIR/web_server.sh" "$DIR/web_server.pid" "$DIR/status.json" \
       "$DIR/test.json" "$DIR/test.status" "$DIR/test.pid" "$DIR/test_load.pid" "$DIR/test.log" \
       "$DIR/zones.list" "$DIR/zones.kind" "$DIR/wake" "$DIR/test_boost" "$DIR/test_wall" \
-      "$DIR/daemon_recent.log" "$DIR/startup_loop" "$DIR/daemon_exit" 2>/dev/null
+      "$DIR/daemon_recent.log" "$DIR/startup_loop" "$DIR/daemon_exit" \
+      "$DIR/preflight.json.tmp" "$DIR/preflight-live.json.tmp" "$DIR/.preflight_ps.tmp" \
+      "$DIR/.proc_thermal.tmp" "$DIR/.proc_all.tmp" 2>/dev/null
 
 # v0.4.2 的 unlock 是“暂停温控墙”；v0.4.5 改为“高性能模式，墙继续生效”。
 # 升级后保留开关状态，但含义按 v0.4.5 执行。
@@ -95,6 +119,29 @@ if [ ! -f "$DIR/.v045" ]; then
         fi
     fi
     : > "$DIR/.v045" 2>/dev/null
+fi
+
+# v0.5.0-pre7：三数值间距改为 墙-5 / 目标-5 满频。旧配置缺 KNEE_MARGIN_C 时
+# 补上；旧默认 MARGIN_C=1 迁移为 5，其它用户自定义值保留。
+if [ ! -f "$DIR/.v0507" ]; then
+    if [ -f "$DIR/config" ]; then
+        _old_m=$(sed -n 's/^MARGIN_C=//p' "$DIR/config" 2>/dev/null | head -n 1)
+        _has_knee=$(grep -c '^KNEE_MARGIN_C=' "$DIR/config" 2>/dev/null)
+        case "$_has_knee" in ''|*[!0-9]*) _has_knee=0 ;; esac
+        if [ "$_has_knee" -eq 0 ] || [ "$_old_m" = "1" ]; then
+            while IFS='=' read -r _k _v; do
+                [ -n "$_k" ] || continue
+                if [ "$_k" = "MARGIN_C" ] && [ "$_old_m" = "1" ]; then _v=5; fi
+                printf '%s=%s\n' "$_k" "$_v"
+            done < "$DIR/config" > "$DIR/config.tmp" 2>/dev/null
+            if [ "$_has_knee" -eq 0 ]; then
+                printf 'KNEE_MARGIN_C=5\n' >> "$DIR/config.tmp" 2>/dev/null
+            fi
+            mv -f "$DIR/config.tmp" "$DIR/config" 2>/dev/null
+            log_now "config migrated for pre7 temperature spacing"
+        fi
+    fi
+    : > "$DIR/.v0507" 2>/dev/null
 fi
 
 # 4) 启动看门狗，由它拉起并看护 daemon

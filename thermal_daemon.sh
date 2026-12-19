@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 用户态 CPU 温控墙 daemon v0.5.0-pre6
+# 用户态 CPU 温控墙 daemon v0.5.0-pre7
 #
 # 设计要点：
 # - 不再写死 cpu0/cpu6。按内核实际 cpufreq policy 发现 1..4 个集群，
@@ -45,7 +45,8 @@ MIN_WALL=70
 MAX_WALL=105
 MIN_INTERVAL=1
 MAX_INTERVAL=10
-DEFAULT_MARGIN_C=1
+DEFAULT_MARGIN_C=5
+DEFAULT_KNEE_MARGIN_C=5
 DEFAULT_STRENGTH=50
 DEFAULT_TIME_MS=0
 DEFAULT_KP=120
@@ -59,16 +60,15 @@ REASSERT_SEC=30
 TIME_PERIOD_MS=2000000000
 FAST_BAND_C=8
 FAST_SLEEP=0.1
-HIGH_FREQ_NUM=4
-HIGH_FREQ_DEN=5
 FAST_HOLD_MS=1500
-CFG_RELOAD_MS=500
+CFG_RELOAD_MS=1000
 
 WALL_C=95
 RELEASE_C=85
 INTERVAL=1
 INTERVAL_MS=$DEFAULT_INTERVAL_MS
 MARGIN_C=$DEFAULT_MARGIN_C
+KNEE_MARGIN_C=$DEFAULT_KNEE_MARGIN_C
 STRENGTH=$DEFAULT_STRENGTH
 TIME_MS=$DEFAULT_TIME_MS
 KP=$DEFAULT_KP
@@ -98,7 +98,8 @@ PREV_STATE=""
 PREV_STATE_SIG=""
 STATE_DIRTY=0
 STATE_TS=-1000
-LAST_EVT_LOG=0
+EVT_LAST_S=-1000
+CUR_SEC=0
 LOG_CHECK_TS=0
 T0_MS=0
 PREV_ABS_MS=0
@@ -116,12 +117,11 @@ log_now() {
     printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" "$*" >> "$LOG" 2>/dev/null
 }
 
-# 同类事件 30 秒最多一条
+# 同类事件 30 秒最多一条。使用主循环秒数，避免每次判定都 fork date。
 log_event() {
-    _now=$(date +%s 2>/dev/null)
-    case "$_now" in ''|*[!0-9]*) _now=0 ;; esac
-    if [ "$LAST_EVT_LOG" -eq 0 ] || [ $(( _now - LAST_EVT_LOG )) -ge 30 ]; then
-        LAST_EVT_LOG=$_now
+    local _es=${CUR_SEC:-0}
+    if [ "$EVT_LAST_S" -lt 0 ] || [ $(( _es - EVT_LAST_S )) -ge 30 ]; then
+        EVT_LAST_S=$_es
         log_now "$*"
     fi
 }
@@ -165,7 +165,7 @@ uptime_ms() {
 }
 
 load_cfg() {
-    local w=95 r=85 i=1 m=$DEFAULT_MARGIN_C k v ms="" s=$DEFAULT_STRENGTH
+    local w=95 r=85 i=1 m=$DEFAULT_MARGIN_C km=$DEFAULT_KNEE_MARGIN_C k v ms="" s=$DEFAULT_STRENGTH
     local tm=$DEFAULT_TIME_MS kp=$DEFAULT_KP ki=$DEFAULT_KI kd=$DEFAULT_KD fl=$DEFAULT_FLOOR
     if [ -f "$CFG" ]; then
         while IFS='=' read -r k v; do
@@ -175,6 +175,7 @@ load_cfg() {
                 INTERVAL)  if is_uint "$v"; then norm_num "$v"; i=$OUT_NUM; fi ;;
                 INTERVAL_MS) if is_uint "$v"; then norm_num "$v"; ms=$OUT_NUM; fi ;;
                 MARGIN_C)  if is_uint "$v"; then norm_num "$v"; m=$OUT_NUM; fi ;;
+                KNEE_MARGIN_C) if is_uint "$v"; then norm_num "$v"; km=$OUT_NUM; fi ;;
                 STRENGTH)  if is_uint "$v"; then norm_num "$v"; s=$OUT_NUM; fi ;;
                 TIME_MS)   if is_uint "$v"; then norm_num "$v"; tm=$OUT_NUM; fi ;;
                 KP)        if is_uint "$v"; then norm_num "$v"; kp=$OUT_NUM; fi ;;
@@ -200,6 +201,13 @@ load_cfg() {
     [ "$ms" -gt "$MAX_INTERVAL_MS" ] && ms=$MAX_INTERVAL_MS
     [ "$m" -lt 1 ] && m=1
     [ "$m" -gt 10 ] && m=10
+    [ "$km" -lt 1 ] && km=1
+    [ "$km" -gt 20 ] && km=20
+    # 目标必须高于满频阈值至少 1℃，且满频阈值不低于 40℃。
+    if [ "$km" -gt $(( w - m - 40 )) ]; then
+        km=$(( w - m - 40 ))
+        [ "$km" -lt 1 ] && km=1
+    fi
     [ "$s" -lt 0 ] && s=0
     [ "$s" -gt 100 ] && s=100
     [ "$tm" -lt 0 ] && tm=0
@@ -218,6 +226,7 @@ load_cfg() {
     [ "$INTERVAL" -lt 1 ] && INTERVAL=1
     INTERVAL_MS=$ms
     MARGIN_C=$m
+    KNEE_MARGIN_C=$km
     STRENGTH=$s
     TIME_MS=$tm
     KP=$kp
@@ -297,12 +306,13 @@ read_markers() {
 #   低于目标时 I 增长更快，因此停载后回频更快。
 # 所有乘法限制在 32 位 mksh 的安全范围（归一化输出 0..1000）。
 pid_step() {
-    local raw_mc=$1 now_ms=$2 wall_c=$3 margin_c=$4
+    local raw_mc=$1 now_ms=$2 wall_c=$3 margin_c=$4 knee_margin_c=$5
     local wall_mc rel_mc target_mc knee_mc t dt err pterm dterm ki
     local slope_raw newf out out_raw delta adj
 
     wall_mc=$(( wall_c * 1000 ))
     target_mc=$(( (wall_c - margin_c) * 1000 ))
+    knee_mc=$(( (wall_c - margin_c - knee_margin_c) * 1000 ))
     rel_mc=$(( RUN_RELEASE * 1000 ))
     if [ -z "$T_FILT_MC" ]; then
         T_FILT_MC=$raw_mc
@@ -343,7 +353,7 @@ pid_step() {
     fi
 
     # 基准输出（旧版是 release->墙的 100%->0 直线；现在把回落集中在目标附近）
-    knee_mc=$(( target_mc - 1000 ))
+    # 满频阈值由 KNEE_MARGIN_C 控制，默认目标下 5℃ 请求满频。
     if [ "$target_mc" -le "$rel_mc" ]; then
         knee_mc=$target_mc
         if [ "$t" -le "$target_mc" ]; then
@@ -464,7 +474,7 @@ apply_cluster() {
     fi
 
     if [ "$write" = 1 ]; then
-        chmod 644 "$node/scaling_max_freq" 2>/dev/null
+        # 权限在启动时统一设置，写热路径不再 fork chmod。
         echo "$target" > "$node/scaling_max_freq" 2>/dev/null
         new=""
         IFS= read -r new < "$node/scaling_max_freq" 2>/dev/null
@@ -473,9 +483,8 @@ apply_cluster() {
         if ! is_uint "$new"; then
             log_event "${node%/cpufreq} 写入 $target 后读取失败"
         elif [ "$new" != "$target" ]; then
-            # 某些 vendor（如小米）在写入后短暂异步回落；先给系统 /
-            # 热控线程一个短暂回读窗口，避免把正常限频误记成写失败。
-            sleep 0.1
+            # 某些 vendor（如小米）在写入后短暂异步回落；立即再读一次，
+            # 不在这里 sleep，避免每个集群写一次就拖慢控制循环。
             new=""
             IFS= read -r new < "$node/scaling_max_freq" 2>/dev/null
             if is_uint "$new" && [ "$new" = "$target" ]; then
@@ -489,8 +498,24 @@ apply_cluster() {
     OUT_TS=$lastts
 }
 
+release_on_exit() {
+    local _i=0 _node _max
+    while [ "$_i" -lt "$CL_COUNT" ]; do
+        eval "_node=\$CL_NODE_$_i"
+        eval "_max=\$CL_MAX_$_i"
+        if [ -e "$_node/scaling_max_freq" ] && is_uint "$_max" && [ "$_max" -gt 0 ]; then
+            chmod 644 "$_node/scaling_max_freq" 2>/dev/null
+            echo "$_max" > "$_node/scaling_max_freq" 2>/dev/null
+        fi
+        _i=$(( _i + 1 ))
+    done
+}
+
 cleanup_pid() {
     local p=""
+    # 守护退出（关闭/更新/卸载）时归还本模块自己的 max 请求；即使进程被
+    # 直接结束，下一次启动或 uninstall.sh 也会再次清理。
+    release_on_exit
     IFS= read -r p < "$PIDFILE" 2>/dev/null
     if [ "$p" = "$$" ]; then
         printf 'stopped\n' > "$DAEMON_EXIT_FILE.tmp" 2>/dev/null && \
@@ -568,7 +593,7 @@ ALGO=$OUT_ALGO
 load_cfg
 
 if [ ! -f "$CFG" ]; then
-    printf 'WALL_C=95\nRELEASE_C=85\nINTERVAL=1\nINTERVAL_MS=1000\nMARGIN_C=%s\nSTRENGTH=50\nTIME_MS=0\nKP=120\nKI=60\nKD=60\nFLOOR=600\n' "$DEFAULT_MARGIN_C" > "$CFG.tmp" 2>/dev/null && \
+    printf 'WALL_C=95\nRELEASE_C=85\nINTERVAL=1\nINTERVAL_MS=1000\nMARGIN_C=%s\nKNEE_MARGIN_C=%s\nSTRENGTH=50\nTIME_MS=0\nKP=120\nKI=60\nKD=60\nFLOOR=600\n' "$DEFAULT_MARGIN_C" "$DEFAULT_KNEE_MARGIN_C" > "$CFG.tmp" 2>/dev/null && \
         mv -f "$CFG.tmp" "$CFG" 2>/dev/null
 fi
 if [ ! -f "$CEIL_FILE" ]; then
@@ -578,7 +603,15 @@ tw_load_ceilings "$CEIL_FILE"
 tw_scan_cpu_zones
 write_zone_cache
 
-log_now "daemon started (v0.5.0-pre6) pid=$$ sys=$SYS clusters=$CL_COUNT sensors=$(printf '%s' "$CPU_ZONES" | wc -w) kind=$CPU_ZONE_KIND interval_ms=$INTERVAL_MS strength=$STRENGTH time_ms=$TIME_MS"
+# 一次性放开本模块需要写的 max 节点，避免热路径反复 fork chmod。
+_ci=0
+while [ "$_ci" -lt "$CL_COUNT" ]; do
+    eval "_node=\$CL_NODE_$_ci"
+    [ -e "$_node/scaling_max_freq" ] && chmod 644 "$_node/scaling_max_freq" 2>/dev/null
+    _ci=$(( _ci + 1 ))
+done
+
+log_now "daemon started (v0.5.0-pre7) pid=$$ sys=$SYS clusters=$CL_COUNT sensors=$(printf '%s' "$CPU_ZONES" | wc -w) kind=$CPU_ZONE_KIND interval_ms=$INTERVAL_MS margin=$MARGIN_C knee_margin=$KNEE_MARGIN_C strength=$STRENGTH time_ms=$TIME_MS"
 rm -f "$DAEMON_EXIT_FILE" 2>/dev/null
 
 uptime_ms
@@ -601,9 +634,17 @@ while :; do
     PREV_ABS_MS=$OUT_MS
     _rel_ms=$(( OUT_MS - T0_MS ))
     _now=$(( _rel_ms / 1000 ))
+    CUR_SEC=$_now
 
     # 标记文件每轮查；配置/算法/上限每 500ms 刷新即可，避免热循环里反复打开 5+ 文件
     read_markers
+    if [ ! -d "$DIR" ]; then
+        exit 0
+    fi
+    if [ -e "$DIR/disable" ]; then
+        log_now "module disable marker detected; releasing max and exiting"
+        exit 0
+    fi
     if [ "$CFG_LAST_MS" -lt 0 ] || [ "$FORCE_CFG" = 1 ] || [ $(( _rel_ms - CFG_LAST_MS )) -ge "$CFG_RELOAD_MS" ]; then
         load_cfg
         tw_load_ceilings "$CEIL_FILE"
@@ -637,7 +678,7 @@ while :; do
         OFF_DONE=0
         ALGO_PREV=$ALGO
         CTRL_SIG_PREV=$_sig
-        log_now "control reset: algo=$ALGO wall=$RUN_WALL release=$RUN_RELEASE margin=$MARGIN_C strength=$STRENGTH time_ms=$TIME_MS kp=$KP ki=$KI kd=$KD floor=$FLOOR boost=$BOOST_EFF wall_off=$WALL_OFF clusters=$CL_COUNT"
+        log_now "control reset: algo=$ALGO wall=$RUN_WALL release=$RUN_RELEASE margin=$MARGIN_C knee_margin=$KNEE_MARGIN_C strength=$STRENGTH time_ms=$TIME_MS kp=$KP ki=$KI kd=$KD floor=$FLOOR boost=$BOOST_EFF wall_off=$WALL_OFF clusters=$CL_COUNT"
     fi
 
     if [ -z "$CPU_ZONES" ]; then
@@ -694,7 +735,7 @@ while :; do
     elif [ "$_valid" = 1 ]; then
         _tc=$_maxt
         if [ "$ALGO" = "pid" ]; then
-            pid_step "$_maxmc" "$_rel_ms" "$RUN_WALL" "$MARGIN_C"
+            pid_step "$_maxmc" "$_rel_ms" "$RUN_WALL" "$MARGIN_C" "$KNEE_MARGIN_C"
             _pm=$OUT_PM
             i=0
             while [ "$i" -lt "$CL_COUNT" ]; do
@@ -783,8 +824,8 @@ while :; do
         if [ "$_state" != "$PREV_STATE" ] || [ $(( _now - STATE_TS )) -ge 10 ]; then
             _epoch=$(date +%s 2>/dev/null)
             case "$_epoch" in ''|*[!0-9]*) _epoch=0 ;; esac
-            printf '{"ts":%s,"temp":%s,"wall":%s,"wall_config":%s,"test_wall":%s,"release":%s,"margin":%s,"strength":%s,"time_ms":%s,"kp":%s,"ki":%s,"kd":%s,"floor":%s,"interval_ms":%s,"algo":"%s","boost":%s,"test_boost":%s,"off":%s,"bias":%s,"slope":%s,"state":"%s","sensor":%s,"clusters":%s,"target":[%s],"max":[%s]}\n' \
-                "$_epoch" "${_maxt:-0}" "$RUN_WALL" "$WALL_C" "$TEST_WALL" "$RUN_RELEASE" "$MARGIN_C" "$STRENGTH" "$TIME_MS" "$KP" "$KI" "$KD" "$FLOOR" "$INTERVAL_MS" "$ALGO" "$BOOST_EFF" "$TEST_BOOST" "$WALL_OFF" \
+            printf '{"ts":%s,"temp":%s,"wall":%s,"wall_config":%s,"test_wall":%s,"release":%s,"margin":%s,"knee_margin":%s,"strength":%s,"time_ms":%s,"kp":%s,"ki":%s,"kd":%s,"floor":%s,"interval_ms":%s,"algo":"%s","boost":%s,"test_boost":%s,"off":%s,"bias":%s,"slope":%s,"state":"%s","sensor":%s,"clusters":%s,"target":[%s],"max":[%s]}\n' \
+                "$_epoch" "${_maxt:-0}" "$RUN_WALL" "$WALL_C" "$TEST_WALL" "$RUN_RELEASE" "$MARGIN_C" "$KNEE_MARGIN_C" "$STRENGTH" "$TIME_MS" "$KP" "$KI" "$KD" "$FLOOR" "$INTERVAL_MS" "$ALGO" "$BOOST_EFF" "$TEST_BOOST" "$WALL_OFF" \
                 "$BIAS" "$SLOPE_F" "$_state" "$_valid" "$CL_COUNT" "$_tgts" "$_maxs" > "$STATE.tmp" 2>/dev/null && \
                 mv -f "$STATE.tmp" "$STATE" 2>/dev/null
             STATE_TS=$_now
@@ -812,19 +853,8 @@ while :; do
         if [ "$_maxt" -ge $(( RUN_WALL - FAST_BAND_C )) ]; then
             _fast=1
         fi
-        i=0
-        while [ "$i" -lt "$CL_COUNT" ]; do
-            eval "_node=\$CL_NODE_$i"
-            eval "_absmax=\$CL_MAX_$i"
-            _curf=""
-            IFS= read -r _curf < "$_node/scaling_cur_freq" 2>/dev/null
-            if is_uint "$_curf" && [ "$_absmax" -gt 0 ]; then
-                if [ $(( _curf * HIGH_FREQ_DEN )) -ge $(( _absmax * HIGH_FREQ_NUM )) ]; then
-                    _fast=1
-                fi
-            fi
-            i=$(( i + 1 ))
-        done
+        # 只在接近温度墙时提高轮询频率；不再因为“主频高”就一直 100ms 轮询，
+        # 避免游戏等高频场景下守护持续占用 CPU。
         if [ "$_fast" = 1 ]; then
             FAST_UNTIL=$(( _rel_ms + FAST_HOLD_MS ))
         fi

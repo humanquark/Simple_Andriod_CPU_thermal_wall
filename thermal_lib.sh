@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# thermal_lib.sh v0.5.0-pre6 — daemon / ctl / self-test 共用的硬件发现代码
+# thermal_lib.sh v0.5.0-pre7 — daemon / ctl / self-test 共用的硬件发现代码
 #
 # 目标：不再写死 cpu0/cpu6 与两簇。按内核实际暴露的 cpufreq policy 发现
 # 1..4 个 CPU 集群（欧加真常见 2/3/4 簇），按实际 thermal_zone 类型发现
@@ -8,6 +8,106 @@
 # 依赖：调用前必须设置 SYS（默认 /sys）。调用方负责 PATH。
 
 TW_MAX_CLUSTERS=4
+
+# 设备族识别结果（tw_detect_profile 设置）：
+#   TW_PROFILE        generic / xiaomi
+#   TW_PROFILE_KNOWN  1 表示属于已适配的设备族
+#   TW_PROFILE_NAME   具体档案名（如 redmi_note12turbo_sm7475）
+#   TW_BRAND/TW_MODEL/TW_SOC 读取到的设备信息
+TW_PROFILE="generic"
+TW_PROFILE_KNOWN=0
+TW_PROFILE_NAME="unknown"
+TW_BRAND=${TW_BRAND:-}
+TW_MODEL=${TW_MODEL:-}
+TW_SOC=${TW_SOC:-}
+
+# 读取设备族档案。优先使用函数调用前已设置的环境变量，其次 getprop，
+# 最后才回退到 daemon 写下的 device.info（只读）。
+tw_detect_profile() {
+    local _b="${TW_BRAND:-}" _m="${TW_MODEL:-}" _s="${TW_SOC:-}" _low
+    if [ -z "$_b" ] || [ -z "$_m" ] || [ -z "$_s" ]; then
+        if command -v getprop >/dev/null 2>&1; then
+            [ -n "$_b" ] || _b=$(getprop ro.product.brand 2>/dev/null)
+            [ -n "$_m" ] || _m=$(getprop ro.product.model 2>/dev/null)
+            [ -n "$_s" ] || _s=$(getprop ro.soc.model 2>/dev/null)
+        fi
+    fi
+    TW_BRAND=$_b
+    TW_MODEL=$_m
+    TW_SOC=$_s
+    _low=$(printf '%s %s' "$_b" "$_m" | tr 'A-Z' 'a-z' 2>/dev/null)
+    TW_PROFILE="generic"
+    TW_PROFILE_KNOWN=0
+    TW_PROFILE_NAME="generic"
+    case "$_low" in
+        *xiaomi*|*redmi*|*poco*)
+            TW_PROFILE="xiaomi"
+            TW_PROFILE_KNOWN=1
+            TW_PROFILE_NAME="xiaomi"
+            case "$_s$_low" in
+                *sm7475*|*23049*|*marble*)
+                    TW_PROFILE_NAME="redmi_note12turbo_sm7475"
+                    ;;
+            esac
+            ;;
+    esac
+}
+
+# 分类 CPU 温区名称。输出 OUT_ZCLASS：
+#   physical  物理/簇传感器（cpu-0-0、cpu-1-0、cpu0 …）
+#   vendor    cpu_therm / cpu-therm 等厂商加权/虚拟温区
+#   soc       cpuss/soc/apc/tscpu 等 SoC 级回退传感器
+#   unknown   没有见过的名称
+tw_classify_zone() {
+    case "$1" in
+        cpu_therm*|cpu-therm*|cpu_therm_*|cpu-therm-*)
+            OUT_ZCLASS="vendor" ;;
+        cpu-[0-9]*|cpu[0-9]*|cpu_*|cpu|CPU)
+            OUT_ZCLASS="physical" ;;
+        cpuss*|soc*|apc*|tscpu*|mtktscpu*)
+            OUT_ZCLASS="soc" ;;
+        *cpu*|*therm*)
+            OUT_ZCLASS="vendor" ;;
+        *)
+            OUT_ZCLASS="unknown" ;;
+    esac
+}
+
+# 分类 thermal cooling 设备。输出 OUT_CCLASS：
+#   known_cpu   已知的 CPU 频率/热插拔/暂停类限频组件
+#   unknown_cpu 看起来会限制 CPU，但名称不在已知列表
+#   other       与 CPU 频率无关（充电、GPU 等）
+tw_classify_cooling() {
+    case "$1" in
+        cpufreq-cpu*|cpu-cluster*|thermal-cpufreq*|thermal-cluster*|cpu-hotplug*|*hotplug*|pause-*|thermal-pause*|cpu[0-9]*|cpu|cpuss*)
+            OUT_CCLASS="known_cpu" ;;
+        *cpu*|*cluster*|*freq*)
+            OUT_CCLASS="unknown_cpu" ;;
+        *)
+            OUT_CCLASS="other" ;;
+    esac
+}
+
+# 把所有 cpufreq policy 的 scaling_max_freq 恢复到 cpuinfo_max_freq，并恢复
+# 系统默认的 0444 权限。用于卸载旧版本/关闭模块时清理本模块留下的 max 请求。
+# 只写 scaling_max_freq；不写 trip、cooling、governor 或厂商温控配置。
+tw_release_all_max() {
+    local _node _abs
+    for _node in "$SYS"/devices/system/cpu/cpufreq/policy* \
+                 "$SYS"/devices/system/cpu/cpu*/cpufreq; do
+        [ -e "$_node/scaling_max_freq" ] || continue
+        _abs=""
+        IFS= read -r _abs < "$_node/cpuinfo_max_freq" 2>/dev/null
+        tw_is_uint "$_abs" || _abs=""
+        if [ -z "$_abs" ]; then
+            IFS= read -r _abs < "$_node/scaling_max_freq" 2>/dev/null
+        fi
+        tw_is_uint "$_abs" || continue
+        [ "$_abs" -gt 0 ] || continue
+        chmod 644 "$_node/scaling_max_freq" 2>/dev/null
+        echo "$_abs" > "$_node/scaling_max_freq" 2>/dev/null
+    done
+}
 
 tw_is_uint() {
     case "$1" in

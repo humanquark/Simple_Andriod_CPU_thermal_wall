@@ -3,19 +3,20 @@
 ui_print ""
 ui_print "  ╔════════════════════════════════════════╗"
 ui_print "  ║    用户态 CPU 温控墙 (Simple_Andriod_CPU_thermal_wall)     ║"
-ui_print "  ║   v0.5.0-pre6 PID 温控 + KSU WebUI          ║"
+ui_print "  ║   v0.5.0-pre7 PID 温控 + KSU WebUI          ║"
 ui_print "  ╚════════════════════════════════════════╝"
 ui_print ""
 ui_print "  - 机制: 用户态读 CPU 结温 + 写各集群 scaling_max_freq"
 ui_print "  - 所有 Android 设备可安全安装；未识别温控逻辑时默认不启用温控墙"
 ui_print "  - 已验证/适配 OnePlus/OPPO/realme 骁龙 8 Gen1 及以上平台"
-ui_print "  - 自动发现 1-4 个 CPU 集群与 CPU 结温区（含 8 Gen3 的 4 集群）"
+ui_print "  - 自动发现 1-4 个 CPU 集群与 CPU 结温区（含 Redmi Note 12 Turbo / SM7475）"
 ui_print "  - 新 PID·AIMD：减少频率回落、加快回升；近墙/高频 100ms 采样"
 ui_print "  - WebUI 可调 PID 高级参数、查询频率和降频强度/时间"
 ui_print "  - 顶部状态徽章可关闭本模块温控墙；高性能模式只抬上限、墙继续生效"
 ui_print "  - 系统 cooling 等独立上限由内核叠加，不会被覆盖"
-ui_print "  - 烤机自动提速/临时降墙，曲线图与 PID 参数联动 / 亮暗主题 / 诊断"
-ui_print "  - 未知温控逻辑或 CPU 温区时开机不自动写频率，需在 WebUI 手动确认启用"
+ui_print "  - 烤机固定 15 秒，可中断保留结果；自动提速多重采样，曲线图与 PID 参数联动"
+ui_print "  - 红米系已知温区/组件开机可正常通过预检；未知逻辑仍需 WebUI 手动确认"
+ui_print "  - 卸载/关闭立即释放所有 scaling_max 请求，并清理旧版本遗留"
 ui_print "  - 守护由看门狗看护，异常退出自动重启"
 ui_print "  - WebUI: 在模块页点 WebUI 打开"
 ui_print ""
@@ -24,6 +25,15 @@ ui_print "  ! 建议先停用其它 CPU 调校/超频类模块或 App 再对比�
 ui_print "  ! 安装不会强制启用温控墙；不兼容或未知设备会保留系统默认温控"
 ui_print ""
 if [ -d "$MODPATH" ]; then
+  # 清理旧版本（例如 4.0.0 的 thermal_wall.ko / post-fs-data.sh / web_server.sh）
+  # 遗留文件，避免升级后旧内核限频模块继续被加载。
+  rm -rf "$MODPATH/kernel" "$MODPATH/post-fs-data.sh" "$MODPATH/web_server.sh" \
+         "$MODPATH/webui" 2>/dev/null
+  if grep -q '^thermal_wall ' /proc/modules 2>/dev/null || [ -d /sys/module/thermal_wall ]; then
+    command -v rmmod >/dev/null 2>&1 && rmmod thermal_wall 2>/dev/null
+    [ -d /sys/module/thermal_wall ] && /system/bin/rmmod thermal_wall 2>/dev/null
+    ui_print "  - 已尝试卸载旧版内核限频模块 thermal_wall.ko"
+  fi
   chmod 0755 "$MODPATH/thermal_daemon.sh" 2>/dev/null
   chmod 0755 "$MODPATH/thermal_watchdog.sh" 2>/dev/null
   chmod 0755 "$MODPATH/thermal_ctl.sh" 2>/dev/null

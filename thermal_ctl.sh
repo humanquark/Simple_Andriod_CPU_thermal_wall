@@ -1,9 +1,9 @@
 #!/system/bin/sh
-# 用户态 CPU 温控墙 ctl v0.5.0-pre6 — WebUI 调用的查询/设置脚本
+# 用户态 CPU 温控墙 ctl v0.5.0-pre7 — WebUI 调用的查询/设置脚本
 # 用法:
 #   status | set <wall> | set-algo <pid|legacy> | set-boost <on|off>
-#   set-interval <ms> | set-pid <target|kp|ki|kd|floor|strength|time> <value>
-#   set-strength <0..100>（兼容别名） | reset-pid
+#   set-interval <ms> | set-pid <target|knee|kp|ki|kd|floor|strength|time> <value>
+#   set-strength <0..100>（兼容别名） | reset-pid | reset-temps
 #   set-wall <on|off> | set-unlock <on|off>（兼容别名，控制 boost）
 #   test-start | test-status | test-stop | components | log | diagnostics
 
@@ -54,7 +54,8 @@ DAEMON_EXIT_FILE="$DIR/daemon_exit"
 
 MIN_WALL=70
 MAX_WALL=105
-DEFAULT_MARGIN_C=1
+DEFAULT_MARGIN_C=5
+DEFAULT_KNEE_MARGIN_C=5
 DEFAULT_STRENGTH=50
 DEFAULT_TIME_MS=0
 DEFAULT_KP=120
@@ -67,9 +68,12 @@ MAX_INTERVAL_MS=2000
 
 WALL_C=95
 RELEASE_C=85
+TARGET_C=90
+KNEE_C=85
 INTERVAL=1
 INTERVAL_MS=$DEFAULT_INTERVAL_MS
 MARGIN_C=$DEFAULT_MARGIN_C
+KNEE_MARGIN_C=$DEFAULT_KNEE_MARGIN_C
 STRENGTH=$DEFAULT_STRENGTH
 TIME_MS=$DEFAULT_TIME_MS
 KP=$DEFAULT_KP
@@ -106,6 +110,11 @@ PREFLIGHT_CURRENT_REASON="missing"
 PREFLIGHT_CURRENT_DETAIL=""
 PREFLIGHT_INPUT="missing"
 LAST_PREFLIGHT=""
+PREFLIGHT_UNEXPECTED_ZONES=""
+PREFLIGHT_UNEXPECTED_COOLING=""
+PREFLIGHT_UNEXPECTED_LIMITERS=""
+PREFLIGHT_WARNINGS=""
+PREFLIGHT_PROFILE="unknown"
 WATCHDOG_LOOP=0
 DAEMON_EXIT_REASON="none"
 PROC_EXTERNAL=0
@@ -161,7 +170,7 @@ to_c() {
 }
 
 load_cfg() {
-    local w=95 r=85 i=1 m=$DEFAULT_MARGIN_C k v ms="" s=$DEFAULT_STRENGTH
+    local w=95 r=85 i=1 m=$DEFAULT_MARGIN_C km=$DEFAULT_KNEE_MARGIN_C k v ms="" s=$DEFAULT_STRENGTH
     local tm=$DEFAULT_TIME_MS kp=$DEFAULT_KP ki=$DEFAULT_KI kd=$DEFAULT_KD fl=$DEFAULT_FLOOR
     if [ -f "$CFG" ]; then
         while IFS='=' read -r k v; do
@@ -171,6 +180,7 @@ load_cfg() {
                 INTERVAL)  if is_uint "$v"; then norm_num "$v"; i=$OUT_NUM; fi ;;
                 INTERVAL_MS) if is_uint "$v"; then norm_num "$v"; ms=$OUT_NUM; fi ;;
                 MARGIN_C)  if is_uint "$v"; then norm_num "$v"; m=$OUT_NUM; fi ;;
+                KNEE_MARGIN_C) if is_uint "$v"; then norm_num "$v"; km=$OUT_NUM; fi ;;
                 STRENGTH)  if is_uint "$v"; then norm_num "$v"; s=$OUT_NUM; fi ;;
                 TIME_MS)   if is_uint "$v"; then norm_num "$v"; tm=$OUT_NUM; fi ;;
                 KP)        if is_uint "$v"; then norm_num "$v"; kp=$OUT_NUM; fi ;;
@@ -196,6 +206,12 @@ load_cfg() {
     [ "$ms" -gt "$MAX_INTERVAL_MS" ] && ms=$MAX_INTERVAL_MS
     [ "$m" -lt 1 ] && m=1
     [ "$m" -gt 10 ] && m=10
+    [ "$km" -lt 1 ] && km=1
+    [ "$km" -gt 20 ] && km=20
+    if [ "$km" -gt $(( w - m - 40 )) ]; then
+        km=$(( w - m - 40 ))
+        [ "$km" -lt 1 ] && km=1
+    fi
     [ "$s" -lt 0 ] && s=0
     [ "$s" -gt 100 ] && s=100
     [ "$tm" -lt 0 ] && tm=0
@@ -214,6 +230,7 @@ load_cfg() {
     [ "$INTERVAL" -lt 1 ] && INTERVAL=1
     INTERVAL_MS=$ms
     MARGIN_C=$m
+    KNEE_MARGIN_C=$km
     STRENGTH=$s
     TIME_MS=$tm
     KP=$kp
@@ -223,8 +240,8 @@ load_cfg() {
 }
 
 write_cfg() {
-    if printf 'WALL_C=%s\nRELEASE_C=%s\nINTERVAL=%s\nINTERVAL_MS=%s\nMARGIN_C=%s\nSTRENGTH=%s\nTIME_MS=%s\nKP=%s\nKI=%s\nKD=%s\nFLOOR=%s\n' \
-        "$WALL_C" "$RELEASE_C" "$INTERVAL" "$INTERVAL_MS" "$MARGIN_C" "$STRENGTH" "$TIME_MS" "$KP" "$KI" "$KD" "$FLOOR" > "$CFG.tmp" 2>/dev/null && \
+    if printf 'WALL_C=%s\nRELEASE_C=%s\nINTERVAL=%s\nINTERVAL_MS=%s\nMARGIN_C=%s\nKNEE_MARGIN_C=%s\nSTRENGTH=%s\nTIME_MS=%s\nKP=%s\nKI=%s\nKD=%s\nFLOOR=%s\n' \
+        "$WALL_C" "$RELEASE_C" "$INTERVAL" "$INTERVAL_MS" "$MARGIN_C" "$KNEE_MARGIN_C" "$STRENGTH" "$TIME_MS" "$KP" "$KI" "$KD" "$FLOOR" > "$CFG.tmp" 2>/dev/null && \
         mv -f "$CFG.tmp" "$CFG" 2>/dev/null; then
         : > "$WAKE_FILE" 2>/dev/null
         return 0
@@ -312,6 +329,19 @@ read_runtime_attrs() {
     fi
 }
 
+# 从预检 JSON 中取一个字符串字段；找不到时 OUT_JS 为空。
+extract_json_str() {
+    local _j=$1 _pat
+    _pat="\"$2\":\""
+    case "$_j" in
+        *"$_pat"*)
+            OUT_JS=${_j#*"$_pat"}
+            OUT_JS=${OUT_JS%%\"*}
+            ;;
+        *) OUT_JS="" ;;
+    esac
+}
+
 run_preflight_now() {
     local out="" safe=0 reason="missing" detail=""
     if [ -f "$PREFLIGHT_SCRIPT" ]; then
@@ -324,19 +354,24 @@ run_preflight_now() {
     case "$out" in
         *'"reason":"'*) reason=${out#*\"reason\":\"}; reason=${reason%%\"*} ;;
     esac
-    case "$out" in
-        *'"reason_detail":"'*) detail=${out#*\"reason_detail\":\"}; detail=${detail%%\"*} ;;
-    esac
-    case "$out" in
-        *'"unknown_zone_names":"'*) detail=${out#*\"unknown_zone_names\":\"}; detail=${detail%%\"*} ;;
-    esac
+    extract_json_str "$out" reason_detail; detail=$OUT_JS
+    if [ -z "$detail" ]; then
+        extract_json_str "$out" unknown_zone_names; detail=$OUT_JS
+    fi
     [ -n "$reason" ] || reason="unknown"
     PREFLIGHT_SAFE=$safe
     PREFLIGHT_CURRENT_REASON=$reason
     PREFLIGHT_CURRENT_DETAIL=$detail
     PREFLIGHT_DETAIL=$detail
-    if [ -n "$out" ] && printf '%s\n' "$out" > "$PREFLIGHT_FILE.tmp" 2>/dev/null; then
-        mv -f "$PREFLIGHT_FILE.tmp" "$PREFLIGHT_FILE" 2>/dev/null
+    extract_json_str "$out" unexpected_zones; PREFLIGHT_UNEXPECTED_ZONES=$OUT_JS
+    extract_json_str "$out" unexpected_cooling; PREFLIGHT_UNEXPECTED_COOLING=$OUT_JS
+    extract_json_str "$out" unexpected_limiters; PREFLIGHT_UNEXPECTED_LIMITERS=$OUT_JS
+    extract_json_str "$out" warnings; PREFLIGHT_WARNINGS=$OUT_JS
+    extract_json_str "$out" profile; PREFLIGHT_PROFILE=$OUT_JS
+    # 运行期实时预检只写 preflight-live.json，绝不覆盖开机安全快照，
+    # 避免关闭/重开温控墙时页面突然显示“未预料的温控逻辑”。
+    if [ -n "$out" ] && printf '%s\n' "$out" > "$DIR/preflight-live.json.tmp" 2>/dev/null; then
+        mv -f "$DIR/preflight-live.json.tmp" "$DIR/preflight-live.json" 2>/dev/null
     fi
 }
 
@@ -345,16 +380,26 @@ read_preflight() {
     PREFLIGHT_SAFE=0
     PREFLIGHT_REASON="unknown"
     PREFLIGHT_DETAIL=""
+    PREFLIGHT_UNEXPECTED_ZONES=""
+    PREFLIGHT_UNEXPECTED_COOLING=""
+    PREFLIGHT_UNEXPECTED_LIMITERS=""
+    PREFLIGHT_WARNINGS=""
+    PREFLIGHT_PROFILE="unknown"
     LAST_PREFLIGHT=$(date +%s 2>/dev/null)
     case "$LAST_PREFLIGHT" in ''|*[!0-9]*) LAST_PREFLIGHT=0 ;; esac
     if [ -s "$PREFLIGHT_STATE_FILE" ]; then
         IFS= read -r _p < "$PREFLIGHT_STATE_FILE" 2>/dev/null
         case "$_p" in *'"safe":1'*) PREFLIGHT_SAFE=1 ;; *) PREFLIGHT_SAFE=0 ;; esac
-        case "$_p" in *'"reason":"'*) PREFLIGHT_REASON=${_p#*\"reason\":\"}; PREFLIGHT_REASON=${PREFLIGHT_REASON%%\"*} ;; esac
-        case "$_p" in *'"reason_detail":"'*) _detail=${_p#*\"reason_detail\":\"}; _detail=${_detail%%\"*} ;; esac
+        extract_json_str "$_p" reason; PREFLIGHT_REASON=$OUT_JS
+        extract_json_str "$_p" reason_detail; _detail=$OUT_JS
         if [ -z "$_detail" ]; then
-            case "$_p" in *'"unknown_zone_names":"'*) _detail=${_p#*\"unknown_zone_names\":\"}; _detail=${_detail%%\"*} ;; esac
+            extract_json_str "$_p" unknown_zone_names; _detail=$OUT_JS
         fi
+        extract_json_str "$_p" unexpected_zones; PREFLIGHT_UNEXPECTED_ZONES=$OUT_JS
+        extract_json_str "$_p" unexpected_cooling; PREFLIGHT_UNEXPECTED_COOLING=$OUT_JS
+        extract_json_str "$_p" unexpected_limiters; PREFLIGHT_UNEXPECTED_LIMITERS=$OUT_JS
+        extract_json_str "$_p" warnings; PREFLIGHT_WARNINGS=$OUT_JS
+        extract_json_str "$_p" profile; PREFLIGHT_PROFILE=$OUT_JS
         PREFLIGHT_DETAIL=$_detail
         LAST_PREFLIGHT=$(stat -c '%Y' "$PREFLIGHT_STATE_FILE" 2>/dev/null)
         case "$LAST_PREFLIGHT" in ''|*[!0-9]*) LAST_PREFLIGHT=0 ;; esac
@@ -392,12 +437,19 @@ scan_external_thermal() {
     fi
 }
 
-# 小米/红米兼容性补充数据。只在明确请求诊断时调用，不进入 status 热循环。
+# 兼容性补充数据。只在明确请求诊断时调用，不进入 status 热循环。
 # 输出只包含可公开的接口与状态，不包含进程命令行/用户数据。
-collect_xiaomi_compat_diag() {
-    local _m _l _c _p _s _src _first
-    echo "=== xiaomi compatibility diagnostic ==="
-    echo "vendor=$DEV_VENDOR brand=$DEV_BRAND manufacturer=$PROP_MANUFACTURER product_brand=$PROP_BRAND product_model=$PROP_MODEL ecosystem=MIUI/HyperOS"
+# 只有确实检测到小米/红米/POCO 时才出现对应厂商标签，其他设备输出通用字段。
+collect_compat_diag() {
+    local _m _l _c _p _s _src _first _is_xiaomi _eco
+    _is_xiaomi=0
+    _eco=""
+    case "$PROP_BRAND $PROP_MANUFACTURER $DEV_BRAND $DEV_VENDOR $PROP_MODEL $PROP_SOC" in
+        *[Xx][Ii][Aa][Oo][Mm][Ii]*|*[Rr][Ee][Dd][Mm][Ii]*|*[Pp][Oo][Cc][Oo]*) _is_xiaomi=1 ;;
+    esac
+    if [ "$_is_xiaomi" = 1 ]; then _eco=" ecosystem=Xiaomi"; fi
+    echo "=== thermal compatibility diagnostic ==="
+    echo "vendor=$DEV_VENDOR brand=$DEV_BRAND manufacturer=$PROP_MANUFACTURER product_brand=$PROP_BRAND product_model=$PROP_MODEL soc=$PROP_SOC$_eco"
     echo "thermal_zone_read: type+temp+governor"
     _first=1
     for _z in "$SYS"/class/thermal/thermal_zone*; do
@@ -425,7 +477,7 @@ collect_xiaomi_compat_diag() {
     ps -A -o PID,PPID,ARGS 2>/dev/null | \
         grep -E 'thermal|mi_thermald|perfservice|joyose|msm_performance|mi_schedule|migt' | \
         grep -Ev 'grep|thermal_ctl.sh|thermal_preflight.sh|thermal_daemon.sh|thermal_watchdog.sh|PID +PPID' | head -40
-    echo "module parameters (mi_thermal_interface/migt/msm_performance/mi_schedule):"
+    echo "vendor module parameters:"
     for _m in mi_thermal_interface migt msm_performance mi_schedule; do
         if [ -d "/sys/module/$_m/parameters" ]; then
             echo "module=$_m"
@@ -508,12 +560,16 @@ collect_xiaomi_compat_diag() {
     pid_alive "$OUT_PID" "thermal_watchdog.sh" && _w_now=1
     echo "summary: daemon=$_d_now watchdog=$_w_now daemon_exit=$DAEMON_EXIT_REASON preflight_safe=$PREFLIGHT_SAFE preflight_reason=$PREFLIGHT_REASON manual_enabled=$([ -e "$MANUAL_FILE" ] && echo 1 || echo 0) external_thermal=$PROC_EXTERNAL cpu_limit_detected=$CUR_OVER_REQUEST"
     echo "su_followup_candidates:"
-    echo "  name=modules_command cat /proc/modules | grep -Ei \"thermal|cpufreq|perfservice|msm_performance|mi_thermal|mi_schedule|migt|walt|metis\""
-    echo "  name=processes_command ps -A -o PID,PPID,NAME,ARGS | grep -Ei \"thermal|mi_thermald|perfservice|joyose|msm_performance|mi_schedule|migt\""
-    echo "  name=module_parameters_command for m in mi_thermal_interface migt msm_performance mi_schedule; do echo \$m; ls /sys/module/\$m/parameters; cat /sys/module/\$m/parameters/*; done"
+    echo "  name=modules_command cat /proc/modules | grep -Ei \"thermal|cpufreq|perfservice|msm_performance|walt|metis\""
+    echo "  name=processes_command ps -A -o PID,PPID,NAME,ARGS | grep -Ei \"thermal|perfservice|joyose|msm_performance\""
     echo "  name=thermal_dump_command tail -n 30 /data/vendor/thermal/thermal.dump"
     echo "  name=thermal_config_command ls -la /data/vendor/thermal/config /data/vendor/thermal 2>/dev/null"
     echo "  name=policy_command for p in /sys/devices/system/cpu/cpufreq/policy*; do echo \$p; cat \$p/scaling_governor \$p/scaling_cur_freq \$p/scaling_max_freq \$p/scaling_min_freq \$p/cpuinfo_max_freq; done"
+    if [ "$_is_xiaomi" = 1 ]; then
+        echo "  name=xiaomi_modules_command cat /proc/modules | grep -Ei \"mi_thermal|mi_schedule|migt|thermal|cpufreq\""
+        echo "  name=xiaomi_processes_command ps -A -o PID,PPID,NAME,ARGS | grep -Ei \"mi_thermald|joyose|perfservice|msm_performance\""
+        echo "  name=module_parameters_command for m in mi_thermal_interface migt msm_performance mi_schedule; do echo \$m; ls /sys/module/\$m/parameters; cat /sys/module/\$m/parameters/*; done"
+    fi
 }
 
 read_runtime_attrs
@@ -556,6 +612,8 @@ target_temp() {
     else
         TARGET_C=$WALL_C
     fi
+    KNEE_C=$(( TARGET_C - KNEE_MARGIN_C ))
+    [ "$KNEE_C" -lt 40 ] && KNEE_C=40
 }
 
 pid_alive() {
@@ -622,17 +680,8 @@ load_cpu_zones() {
 
 # 关闭温控墙时立刻释放本模块 max 请求；守护在下一轮也会做同样的事。
 release_all_max() {
-    local ci node f
-    ci=0
-    while [ "$ci" -lt "$CL_COUNT" ]; do
-        eval "node=\$CL_NODE_$ci"
-        eval "f=\$CL_MAX_$ci"
-        if [ -e "$node/scaling_max_freq" ] && is_uint "$f" && [ "$f" -gt 0 ]; then
-            chmod 644 "$node/scaling_max_freq" 2>/dev/null
-            echo "$f" > "$node/scaling_max_freq" 2>/dev/null
-        fi
-        ci=$(( ci + 1 ))
-    done
+    # 覆盖所有 policy / cpuN 节点，避免聚类发现遗漏导致旧上限残留。
+    tw_release_all_max
 }
 
 load_cfg
@@ -763,12 +812,22 @@ status)
 
     _manual=0
     [ -e "$MANUAL_FILE" ] && _manual=1
+    _user_off=0
+    [ -e "$DIR/wall_off_user" ] && _user_off=1
+    _off_reason=""
+    if [ "$WALL_OFF" = 1 ]; then
+        if [ "$_user_off" = 1 ] || [ "$_manual" = 1 ]; then
+            _off_reason="user"
+        else
+            _off_reason="safety"
+        fi
+    fi
     _loop=0
     [ "$WATCHDOG_LOOP" = 1 ] && _loop=1
     _state_out="$state"
-    if [ "$WALL_OFF" = 1 ] && [ "$_manual" = 0 ]; then _state_out="manual"; fi
-    printf '{"ts":%s,"version":"%s","wall":%s,"wall_min":%s,"wall_max":%s,"release":%s,"interval":%s,"interval_ms":%s,"strength":%s,"time_ms":%s,"kp":%s,"ki":%s,"kd":%s,"floor":%s,"algo":"%s","margin":%s,"target":%s,"test_boost":%s,"test_wall":%s,"effective_wall":%s,"effective_target":%s,"boost":%s,"wall_off":%s,"manual_enabled":%s,"preflight":{"safe":%s,"reason":"%s","detail":"%s","ts":%s},"startup_loop":%s,"daemon_exit":"%s","external_thermal":%s,"cpu_limit_detected":%s,"daemon":%s,"watchdog":%s,"sensor":%s,"sensor_kind":"%s","cool":%s,"cpu_temp":%s,"kernel_trip_c":%s,"state":"%s","device":{"soc":"%s","model":"%s","vendor":"%s","brand":"%s"},"props":{"soc":"%s","manufacturer":"%s","brand":"%s","model":"%s","incremental":"%s"},"clusters":[%s],"zones":[%s]}\n' \
-        "$now" "$VER" "$WALL_C" "$MIN_WALL" "$MAX_WALL" "$RELEASE_C" "$INTERVAL" "$INTERVAL_MS" "$STRENGTH" "$TIME_MS" "$KP" "$KI" "$KD" "$FLOOR" "$ALGO" "$MARGIN_C" "$TARGET_C" "$TEST_BOOST" "$TEST_WALL" "$_eff_wall" "$_eff_target" "$BOOST" "$WALL_OFF" "$_manual" "$PREFLIGHT_SAFE" "$PREFLIGHT_REASON" "$PREFLIGHT_DETAIL" "$LAST_PREFLIGHT" "$_loop" "$DAEMON_EXIT_REASON" "$PROC_EXTERNAL" "$CUR_OVER_REQUEST" "$daemon" "$wd" "$_valid" "$CPU_ZONE_KIND" "$cool" "$tc" "$kernel_trip" "$_state_out" "$DEV_SOC" "$DEV_MODEL" "$DEV_VENDOR" "$DEV_BRAND" "$PROP_SOC" "$PROP_MANUFACTURER" "$PROP_BRAND" "$PROP_MODEL" "$PROP_INCREMENTAL" "$cjson" "$zjson"
+    if [ "$WALL_OFF" = 1 ] && [ "$_manual" = 0 ] && [ "$_user_off" = 0 ]; then _state_out="manual"; fi
+    printf '{"ts":%s,"version":"%s","wall":%s,"wall_min":%s,"wall_max":%s,"release":%s,"interval":%s,"interval_ms":%s,"strength":%s,"time_ms":%s,"kp":%s,"ki":%s,"kd":%s,"floor":%s,"algo":"%s","margin":%s,"target":%s,"knee":%s,"knee_margin":%s,"test_boost":%s,"test_wall":%s,"effective_wall":%s,"effective_target":%s,"boost":%s,"wall_off":%s,"manual_enabled":%s,"off_reason":"%s","user_off":%s,"preflight":{"safe":%s,"reason":"%s","detail":"%s","ts":%s,"profile":"%s","unexpected_zones":"%s","unexpected_cooling":"%s","unexpected_limiters":"%s","warnings":"%s"},"startup_loop":%s,"daemon_exit":"%s","external_thermal":%s,"cpu_limit_detected":%s,"daemon":%s,"watchdog":%s,"sensor":%s,"sensor_kind":"%s","cool":%s,"cpu_temp":%s,"kernel_trip_c":%s,"state":"%s","device":{"soc":"%s","model":"%s","vendor":"%s","brand":"%s"},"props":{"soc":"%s","manufacturer":"%s","brand":"%s","model":"%s","incremental":"%s"},"clusters":[%s],"zones":[%s]}\n' \
+        "$now" "$VER" "$WALL_C" "$MIN_WALL" "$MAX_WALL" "$RELEASE_C" "$INTERVAL" "$INTERVAL_MS" "$STRENGTH" "$TIME_MS" "$KP" "$KI" "$KD" "$FLOOR" "$ALGO" "$MARGIN_C" "$TARGET_C" "$KNEE_C" "$KNEE_MARGIN_C" "$TEST_BOOST" "$TEST_WALL" "$_eff_wall" "$_eff_target" "$BOOST" "$WALL_OFF" "$_manual" "$_off_reason" "$_user_off" "$PREFLIGHT_SAFE" "$PREFLIGHT_REASON" "$PREFLIGHT_DETAIL" "$LAST_PREFLIGHT" "$PREFLIGHT_PROFILE" "$PREFLIGHT_UNEXPECTED_ZONES" "$PREFLIGHT_UNEXPECTED_COOLING" "$PREFLIGHT_UNEXPECTED_LIMITERS" "$PREFLIGHT_WARNINGS" "$_loop" "$DAEMON_EXIT_REASON" "$PROC_EXTERNAL" "$CUR_OVER_REQUEST" "$daemon" "$wd" "$_valid" "$CPU_ZONE_KIND" "$cool" "$tc" "$kernel_trip" "$_state_out" "$DEV_SOC" "$DEV_MODEL" "$DEV_VENDOR" "$DEV_BRAND" "$PROP_SOC" "$PROP_MANUFACTURER" "$PROP_BRAND" "$PROP_MODEL" "$PROP_INCREMENTAL" "$cjson" "$zjson"
     ;;
 
 set)
@@ -853,6 +912,24 @@ set-pid)
                 exit 0
             fi
             MARGIN_C=$(( WALL_C - val ))
+            if [ "$val" -le 40 ]; then
+                KNEE_MARGIN_C=1
+            elif [ "$KNEE_MARGIN_C" -gt $(( val - 40 )) ]; then
+                KNEE_MARGIN_C=$(( val - 40 ))
+                [ "$KNEE_MARGIN_C" -lt 1 ] && KNEE_MARGIN_C=1
+            fi
+            ;;
+        knee)
+            _target=$(( WALL_C - MARGIN_C ))
+            _kmin=40
+            [ $(( _target - 20 )) -gt 40 ] && _kmin=$(( _target - 20 ))
+            _kmax=$(( _target - 1 ))
+            if [ "$_kmin" -gt "$_kmax" ]; then _kmin=$_kmax; fi
+            if [ "$val" -lt "$_kmin" ] || [ "$val" -gt "$_kmax" ]; then
+                printf '{"ok":false,"err":"out_of_range","min":%s,"max":%s}\n' "$_kmin" "$_kmax"
+                exit 0
+            fi
+            KNEE_MARGIN_C=$(( _target - val ))
             ;;
         kp)
             if [ "$val" -gt 300 ]; then echo '{"ok":false,"err":"out_of_range","min":0,"max":300}'; exit 0; fi
@@ -884,8 +961,8 @@ set-pid)
             ;;
     esac
     if write_cfg; then
-        printf '{"ok":true,"target":%s,"margin":%s,"kp":%s,"ki":%s,"kd":%s,"floor":%s,"strength":%s,"time_ms":%s}\n' \
-            "$(( WALL_C - MARGIN_C ))" "$MARGIN_C" "$KP" "$KI" "$KD" "$FLOOR" "$STRENGTH" "$TIME_MS"
+        printf '{"ok":true,"target":%s,"margin":%s,"knee":%s,"knee_margin":%s,"kp":%s,"ki":%s,"kd":%s,"floor":%s,"strength":%s,"time_ms":%s}\n' \
+            "$(( WALL_C - MARGIN_C ))" "$MARGIN_C" "$(( WALL_C - MARGIN_C - KNEE_MARGIN_C ))" "$KNEE_MARGIN_C" "$KP" "$KI" "$KD" "$FLOOR" "$STRENGTH" "$TIME_MS"
     else
         echo '{"ok":false,"err":"write_failed"}'
     fi
@@ -893,6 +970,7 @@ set-pid)
 
 reset-pid)
     MARGIN_C=$DEFAULT_MARGIN_C
+    KNEE_MARGIN_C=$DEFAULT_KNEE_MARGIN_C
     KP=$DEFAULT_KP
     KI=$DEFAULT_KI
     KD=$DEFAULT_KD
@@ -900,8 +978,19 @@ reset-pid)
     STRENGTH=$DEFAULT_STRENGTH
     TIME_MS=$DEFAULT_TIME_MS
     if write_cfg; then
-        printf '{"ok":true,"target":%s,"margin":%s,"kp":%s,"ki":%s,"kd":%s,"floor":%s,"strength":%s,"time_ms":%s}\n' \
-            "$(( WALL_C - MARGIN_C ))" "$MARGIN_C" "$KP" "$KI" "$KD" "$FLOOR" "$STRENGTH" "$TIME_MS"
+        printf '{"ok":true,"target":%s,"margin":%s,"knee":%s,"knee_margin":%s,"kp":%s,"ki":%s,"kd":%s,"floor":%s,"strength":%s,"time_ms":%s}\n' \
+            "$(( WALL_C - MARGIN_C ))" "$MARGIN_C" "$(( WALL_C - MARGIN_C - KNEE_MARGIN_C ))" "$KNEE_MARGIN_C" "$KP" "$KI" "$KD" "$FLOOR" "$STRENGTH" "$TIME_MS"
+    else
+        echo '{"ok":false,"err":"write_failed"}'
+    fi
+    ;;
+
+reset-temps)
+    MARGIN_C=$DEFAULT_MARGIN_C
+    KNEE_MARGIN_C=$DEFAULT_KNEE_MARGIN_C
+    if write_cfg; then
+        printf '{"ok":true,"target":%s,"margin":%s,"knee":%s,"knee_margin":%s}\n' \
+            "$(( WALL_C - MARGIN_C ))" "$MARGIN_C" "$(( WALL_C - MARGIN_C - KNEE_MARGIN_C ))" "$KNEE_MARGIN_C"
     else
         echo '{"ok":false,"err":"write_failed"}'
     fi
@@ -915,6 +1004,7 @@ set-wall)
             if [ -e "$WALL_OFF_FILE" ]; then
                 echo '{"ok":false,"err":"remove_failed"}'
             else
+                rm -f "$DIR/wall_off_user" "$DIR/wall_off_reason" 2>/dev/null
                 : > "$MANUAL_FILE" 2>/dev/null
                 rm -f "$LOOP_FILE" "$RECENT_FILE" 2>/dev/null
                 wake_daemon
@@ -927,9 +1017,11 @@ set-wall)
                 exit 0
             fi
             if : > "$WALL_OFF_FILE" 2>/dev/null; then
+                : > "$DIR/wall_off_user" 2>/dev/null
+                printf 'user\n' > "$DIR/wall_off_reason" 2>/dev/null
                 release_all_max
                 wake_daemon
-                echo '{"ok":true,"wall_off":1}'
+                echo '{"ok":true,"wall_off":1,"off_reason":"user"}'
             else
                 echo '{"ok":false,"err":"write_failed"}'
             fi
@@ -1061,7 +1153,6 @@ test-status)
     ;;
 
 components)
-    run_preflight_now
     scan_external_thermal
     echo "=== 用户态 CPU 温控墙 v$VER ==="
     echo "wall=$WALL_C release=$RELEASE_C margin=$MARGIN_C target=$TARGET_C strength=$STRENGTH time_ms=$TIME_MS kp=$KP ki=$KI kd=$KD floor=$FLOOR algo=$ALGO boost=$BOOST wall_off=$WALL_OFF interval_ms=$INTERVAL_MS test_boost=$TEST_BOOST test_wall=$TEST_WALL"
@@ -1271,7 +1362,7 @@ components)
 
 diagnostics)
     echo "=== diagnostic single report v$VER ==="
-    collect_xiaomi_compat_diag
+    collect_compat_diag
     if [ -s "$PREFLIGHT_PATH" ]; then
         echo "### preflight ###"
         head -c 4000 "$PREFLIGHT_PATH" 2>/dev/null
@@ -1296,7 +1387,6 @@ diagnostics)
     ;;
 
 log)
-    run_preflight_now
     scan_external_thermal
     echo "=== preflight.json ==="
     if [ -s "$PREFLIGHT_PATH" ]; then cat "$PREFLIGHT_PATH" 2>/dev/null; else echo "(none)"; fi
@@ -1335,6 +1425,6 @@ log)
     ;;
 
 *)
-    echo "usage: thermal_ctl.sh status|set <wall>|set-algo <pid|legacy>|set-boost <on|off>|set-wall <on|off>|set-interval <ms>|set-pid <target|kp|ki|kd|floor|strength|time> <value>|reset-pid|set-strength <0..100>|test-start|test-status|test-stop|components|log|diagnostics"
+    echo "usage: thermal_ctl.sh status|set <wall>|set-algo <pid|legacy>|set-boost <on|off>|set-wall <on|off>|set-interval <ms>|set-pid <target|knee|kp|ki|kd|floor|strength|time> <value>|reset-pid|reset-temps|set-strength <0..100>|test-start|test-status|test-stop|components|log|diagnostics"
     ;;
 esac

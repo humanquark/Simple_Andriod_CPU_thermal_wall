@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# userspace thermal wall watchdog v0.5.0-pre6
+# userspace thermal wall watchdog v0.5.0-pre7
 # 看护 thermal_daemon.sh：守护退出/被杀后自动重启。
 
 PATH=/system/bin:/system/xbin:/vendor/bin:/odm/bin:$PATH
@@ -19,10 +19,13 @@ PREFLIGHT="$DIR/thermal_preflight.sh"
 PREFLIGHT_FILE="$DIR/preflight.json"
 MANUAL_FILE="$DIR/wall_manual"
 WALL_OFF="$DIR/wall_off"
+WALL_OFF_USER="$DIR/wall_off_user"
+WALL_OFF_REASON="$DIR/wall_off_reason"
 RECENT_FILE="$DIR/daemon_recent.log"
 LOOP_FILE="$DIR/startup_loop"
 NEED_MANUAL=0
 RECENT_RESTARTS=0
+SAFETY_LOGGED=0
 
 is_uint() {
     case "$1" in
@@ -67,7 +70,7 @@ run_preflight() {
         *) safe=0 ;;
     esac
     if [ -z "$out" ]; then
-        out='{"version":"0.5.0-pre6","safe":0,"reason":"preflight_failed"}'
+        out='{"version":"0.5.0-pre7","safe":0,"reason":"preflight_failed"}'
         safe=0
     fi
     if [ -n "$out" ]; then
@@ -107,25 +110,61 @@ trap 'cleanup' EXIT
 trap 'exit 0' TERM INT HUP
 
 echo $$ > "$WDPID" 2>/dev/null
-log_now "watchdog started (v0.5.0-pre6) pid=$$"
+log_now "watchdog started (v0.5.0-pre7) pid=$$"
 
 # 预检只读 sysfs。未知温区/未知 cooling/已有外部限频时，先放一个墙关闭
 # 标记，让守护仍可启动做诊断，但不会在开机阶段写频率；用户可在 WebUI
 # 手动确认后移除该标记。
 if need_manual; then
     NEED_MANUAL=0
+    _pf_safe=1
 else
     if run_preflight; then
         NEED_MANUAL=0
+        _pf_safe=1
     else
         NEED_MANUAL=1
-        : > "$WALL_OFF" 2>/dev/null
-        log_now "preflight not safe: manual wall enable required; wall_off set"
+        _pf_safe=0
     fi
+fi
+
+# 旧版本留下的 wall_off 没有原因标记：无法可靠区分“用户主动关闭”和
+# “安全模式自动关闭”。采用保守策略：保留关闭状态，按用户关闭处理；
+# 如果旧标记确实来自预检安全模式，用户也可以通过顶部徽章手动重新打开。
+if [ -e "$WALL_OFF" ] && [ ! -e "$WALL_OFF_REASON" ] && [ ! -e "$WALL_OFF_USER" ]; then
+    if [ "$_pf_safe" = 1 ]; then
+        : > "$WALL_OFF_USER" 2>/dev/null
+        printf 'user\n' > "$WALL_OFF_REASON" 2>/dev/null
+        log_now "legacy wall_off preserved as user-disabled"
+    else
+        printf 'safety\n' > "$WALL_OFF_REASON" 2>/dev/null
+    fi
+fi
+
+if [ "$_pf_safe" = 1 ]; then
+    # 新预检已经安全，且不是用户主动关闭/手动确认过的场景时，自动解除
+    # 之前的安全模式关闭标记，避免升级后 Redmi 等设备永远停在安全模式。
+    if [ -e "$WALL_OFF" ] && [ ! -e "$WALL_OFF_USER" ] && [ ! -e "$MANUAL_FILE" ]; then
+        rm -f "$WALL_OFF" "$WALL_OFF_REASON" 2>/dev/null
+        log_now "preflight safe: safety wall_off cleared"
+    fi
+else
+    : > "$WALL_OFF" 2>/dev/null
+    if [ ! -e "$WALL_OFF_USER" ]; then
+        printf 'safety\n' > "$WALL_OFF_REASON" 2>/dev/null
+    fi
+    log_now "preflight not safe: manual wall enable required; wall_off set"
 fi
 
 _first=1
 while [ ! -f "$STOP" ]; do
+    if [ ! -d "$DIR" ]; then
+        exit 0
+    fi
+    if [ -e "$DIR/disable" ]; then
+        log_now "module disable marker detected; watchdog exiting"
+        exit 0
+    fi
     _alive=0
     if [ -f "$PIDFILE" ]; then
         _p=""
@@ -178,9 +217,12 @@ while [ ! -f "$STOP" ]; do
 
     # 守护启动后又出现未知预检/外部限制时，继续保持安全模式，避免一次
     # 开机窗口内反复进入控制循环；用户手动启用后才取消 wall_off。
-    if [ -e "$WALL_OFF" ] && [ ! -e "$MANUAL_FILE" ]; then
+    if [ -e "$WALL_OFF" ] && [ ! -e "$WALL_OFF_USER" ] && [ ! -e "$MANUAL_FILE" ]; then
         NEED_MANUAL=1
-        log_now "safety mode active: wall remains disabled until manual enable"
+        if [ "$SAFETY_LOGGED" = 0 ]; then
+            SAFETY_LOGGED=1
+            log_now "safety mode active: wall remains disabled until manual enable"
+        fi
     fi
 
     sleep 5

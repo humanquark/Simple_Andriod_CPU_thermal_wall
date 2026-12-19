@@ -8,6 +8,7 @@ SoC 的不同地区版本、联名版通常不需要单独适配。
 
 | SoC | 平台名 | CPU 集群 | 常见机型 |
 |---|---|---|---|
+| SM7475 | 骁龙 7+ Gen2 | 3 | Redmi Note 12 Turbo、POCO F5 |
 | SM8450 | 骁龙 8 Gen1 | 3 | OnePlus 10 Pro、OPPO Find X5 Pro（骁龙版）、realme GT2 Pro |
 | SM8475 | 骁龙 8+ Gen1 | 3 | OnePlus 10T / Ace Pro / Ace 2 / 11R、OPPO Find N2、OPPO Reno9 Pro+ / Reno10 Pro+、realme GT2 大师探索版 / GT Neo5 / GT3 |
 | SM8550 | 骁龙 8 Gen2 | 3 | OnePlus 11 / Ace 2 Pro / Ace 3 / 12R / Open、OPPO Find X6 Pro、OPPO Find N3、realme GT5 |
@@ -40,15 +41,17 @@ CPU 频率通过标准 `cpufreq` 接口控制，CPU 结温从 `/sys/class/therma
   降频强度和烤机自检。
 - 其他平台：使用模拟 sysfs 覆盖 2/3 集群、4 集群、`cpu-0-0` 与
   `cpu-0-0-0` 温区命名、CPU 列表范围格式和 4 集群默认上限文件。
-- 0.5.0-pre6 模拟验证：SM7475（Redmi Note 12 Turbo）的 3 集群、14 个
-  `cpu-*`/`cpu_therm` 温区组合；`cpu_therm` 在存在物理温区时作为 vendor 候选排除。
-- 0.5.0-pre6：看门狗不再用 5 秒 timeout 包围常驻守护，记录 `daemon_exit`；
-  模拟 Redmi Note 12 Turbo / SM7475 的 3 集群、13 个物理温区加 `cpu_therm`。
-- 0.5.0-pre6 诊断扩展：增加小米/红米兼容性段，记录外部温控进程、内核模块、
-  模块参数、CPU 频率竞争、thermal dump 与只读 SU 查询候选命令。
-- 0.5.0-pre6 起增加只读开机预检：未知 CPU 温区命名、活跃 CPU cooling、外部
-  `mi_thermald`/`thermal-engine` 进程或已有低频率上限时，不会自动启用温度墙，
-  由用户在 WebUI 确认并手动启用。
+- 0.5.0-pre7 真机适配：Redmi Note 12 Turbo（SM7475 / 23049RAD8C）的 3 集群、
+  `cpu-0-*` 与 `cpu-1-*` 物理温区、`thermal-cpufreq-*` / `cpu0` / `cpu4` / `cpu7` /
+  `cpu-hotplug*` 等已知 cooling 组件全部纳入已知范围。
+- 0.5.0-pre7 开机预检：红米系设备识别为已知档案；已知温区和冷却组件不阻断，
+  已有的小米系统限频只记警告。关键状态连采两次，避免瞬时读数造成误报；
+  运行期不再覆盖开机快照，未预料项会列在 WebUI 红字折叠区。
+- 0.5.0-pre7 烤机：固定 15 秒满载窗口，采样更完整；中途停止保留已有数据和结果；
+  自动提速三次采样判定，区分系统限制与模块自身温控；分别记录温度回墙和频率释放。
+- 0.5.0-pre7 卸载：无条件恢复所有 policy 的 `scaling_max_freq` 到 `cpuinfo_max_freq`
+  并恢复 0444；清理旧版本残留状态、标记和进程；卸载旧版 4.0.0 遗留的
+  `thermal_wall.ko`（freq_qos 限频模块）并删除旧 `kernel/`、`post-fs-data.sh`。
 - 机型表中的平台来自 OnePlusOSS 对应内核源码；具体地区型号以实际内核接口为准。
 
 如果设备使用的是这些 SoC 但工作异常，请先查看 WebUI 的“温控组件与参数”和

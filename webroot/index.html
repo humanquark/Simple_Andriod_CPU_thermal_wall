@@ -163,10 +163,14 @@
     white-space:nowrap;
   }
   button.badge{
-    border:0;font-family:inherit;line-height:1.35;cursor:pointer;
+    border:1px solid var(--ghost-border);font-family:inherit;line-height:1.35;cursor:pointer;
     -webkit-appearance:none;appearance:none;
     position:relative;z-index:2;
+    padding:8px 14px;
+    background:var(--ghost-bg);
+    box-shadow:0 2px 10px var(--glass-shadow);
   }
+  button.badge::after{content:'▾';font-size:9px;opacity:.65;margin-left:4px}
   button.badge:active{transform:scale(.96)}
   button.badge:focus{outline:none}
   button.badge:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
@@ -213,17 +217,54 @@
     box-shadow:0 4px 14px rgba(179,38,30,.28);
   }
   .manual-note .force-enable:disabled{opacity:.55;box-shadow:none}
+  .manual-details{
+    margin-top:2px;border-radius:12px;border:1px solid rgba(179,38,30,.35);
+    background:rgba(255,255,255,.28);overflow:hidden;
+  }
+  .manual-details summary{
+    cursor:pointer;list-style:none;padding:8px 10px;font-weight:600;
+    color:var(--error);
+  }
+  .manual-details summary::-webkit-details-marker{display:none}
+  .manual-details summary::before{content:'▸ ';font-size:10px}
+  .manual-details[open] summary::before{content:'▾ '}
+  .manual-details .md-body{
+    padding:0 10px 10px;white-space:pre-wrap;word-break:break-word;
+    font-size:11px;line-height:1.65;color:var(--error);
+  }
   .algo-row{
-    display:flex;align-items:center;justify-content:space-between;gap:12px;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;
     margin-top:14px;padding-top:14px;border-top:1px solid var(--cell-border);
   }
-  .seg{display:flex;gap:2px;padding:3px;border-radius:999px;background:var(--surface-variant);flex:0 0 auto}
+  .algo-title{font-size:13.5px;font-weight:600;text-align:center}
+  .algo-controls{display:flex;align-items:center;justify-content:center;gap:8px;width:100%}
+  .seg{display:flex;gap:2px;padding:3px;border-radius:999px;background:var(--surface-variant);flex:1 1 auto;max-width:240px;justify-content:center}
   .seg-btn{
     border:none;background:transparent;color:var(--on-surface-variant);
-    font-size:11.5px;font-weight:600;padding:7px 12px;border-radius:999px;cursor:pointer;
+    font-size:12px;font-weight:600;padding:9px 14px;border-radius:999px;cursor:pointer;
+    flex:1 1 0;white-space:nowrap;
     -webkit-tap-highlight-color:transparent;
   }
   .seg-btn.active{background:var(--primary);color:var(--on-primary);box-shadow:0 2px 8px var(--btn-shadow)}
+  .adv-toggle{flex:0 0 auto;padding:8px 12px;font-size:11.5px;white-space:nowrap}
+  .adv-toggle:disabled{opacity:.45}
+  .wall-details{margin-top:10px;border-radius:14px;border:1px solid var(--cell-border);background:var(--cell-bg);overflow:hidden}
+  .wall-details summary{cursor:pointer;list-style:none;padding:10px 12px;font-size:12px;font-weight:600}
+  .wall-details summary::-webkit-details-marker{display:none}
+  .wall-details summary::before{content:'▸ ';font-size:10px}
+  .wall-details[open] summary::before{content:'▾ '}
+  .wall-details .inner{padding:0 12px 12px}
+  .card.temp-custom{border-color:var(--primary);box-shadow:0 0 0 1px var(--primary),0 8px 30px var(--glass-shadow)}
+  .temp-custom-tag{
+    display:none;margin-top:8px;padding:7px 10px;border-radius:12px;
+    font-size:11px;font-weight:600;color:var(--primary);
+    background:var(--primary-container);border:1px solid var(--ghost-border);
+  }
+  .card.temp-custom .temp-custom-tag{display:block}
+  .reset-temps{display:none}
+  .reset-temps.show{display:inline-flex}
+  .pid-details summary{display:none}
+  .pid-details.disabled,.wall-details.disabled{opacity:.5;pointer-events:none}
   .switch{position:relative;display:inline-block;width:50px;height:30px;flex:0 0 auto}
   .switch input{position:absolute;left:0;top:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer;z-index:2}
   input[type=checkbox]{-webkit-appearance:none;appearance:none;border:0;background:transparent;outline:none}
@@ -248,7 +289,7 @@
   .test-verdict.pass{background:var(--good-bg);color:var(--good)}
   .test-verdict.warn{background:var(--moderate-bg);color:var(--warn)}
   .test-verdict.fail,.test-verdict.error{background:var(--throttle-bg);color:var(--error)}
-  .test-verdict.inconclusive,.test-verdict.cancelled{background:var(--surface-variant);color:var(--on-surface-variant)}
+  .test-verdict.inconclusive,.test-verdict.cancelled,.test-verdict.incomplete{background:var(--surface-variant);color:var(--on-surface-variant)}
   .test-reason{font-size:12px;line-height:1.65}
   .test-advice{font-size:11.5px;line-height:1.65;color:var(--outline);margin-top:6px}
   .test-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px}
@@ -415,7 +456,7 @@
     </div>
     <div class="title">
       <h1>用户态 CPU 温控墙</h1>
-      <div class="sub" id="subtitle">欧加真 · userspace 温控</div>
+      <div class="sub" id="subtitle">用户态 · userspace 温控</div>
     </div>
     <button class="badge" id="stateBadge" type="button" title="点击关闭 / 打开本模块温控墙" aria-label="关闭本模块温控墙">读取中</button>
     <button class="icon-btn" id="themeBtn" type="button" aria-label="切换到暗色主题" title="切换暗色 / 亮色主题">
@@ -427,6 +468,10 @@
   <div class="manual-note" id="manualNote" style="display:none">
     <div id="manualNoteText"></div>
     <div id="manualNoteReason" class="note" style="color:var(--error);padding:0"></div>
+    <details class="manual-details" id="manualDetails">
+      <summary>查看未预料的温区、组件和逻辑</summary>
+      <div class="md-body" id="manualDetailsText"></div>
+    </details>
     <button class="btn-ghost force-enable" id="manualEnableBtn" type="button">强行开启温控墙</button>
   </div>
   <div class="warn-bar" id="warnBar">守护进程未运行：请确认模块已启用并重启；当前仅系统默认温控生效。</div>
@@ -441,7 +486,7 @@
     <div class="sysnote" id="sysNote"></div>
   </section>
 
-  <section class="glass card">
+  <section class="glass card" id="wallCard">
     <div class="card-head">
       <div>
         <div class="card-title">降频温度墙</div>
@@ -456,6 +501,33 @@
       <span id="scaleMax">105℃</span>
     </div>
     <div class="card-sub" style="margin-top:8px">上限 105℃：再往上由系统自身 105℃ 温控接管。</div>
+    <details class="wall-details" id="wallDetails">
+      <summary>精细调节（目标温度 / 满频温度）</summary>
+      <div class="inner">
+        <div class="adv-param">
+          <div class="adv-head">
+            <div class="card-title" style="font-size:13.5px">PID 目标温度</div>
+            <div class="adv-val"><span id="targetVal">90</span>℃</div>
+          </div>
+          <input type="range" id="targetSlider" min="85" max="94" step="1" value="90" aria-label="PID 目标温度">
+          <div class="range-scale" id="targetScale"><span>墙下 10℃</span><span>默认 墙下 5℃</span></div>
+          <div class="adv-note">PID 把温度拉向这里；温度高于目标后开始明显降频。</div>
+        </div>
+        <div class="adv-param">
+          <div class="adv-head">
+            <div class="card-title" style="font-size:13.5px">满频温度</div>
+            <div class="adv-val"><span id="kneeVal">85</span>℃</div>
+          </div>
+          <input type="range" id="kneeSlider" min="80" max="89" step="1" value="85" aria-label="满频温度">
+          <div class="range-scale" id="kneeScale"><span>目标下 20℃</span><span>默认 目标下 5℃</span></div>
+          <div class="adv-note">低于该温度请求满频；它与目标温度的间隔决定降频开始前的平缓区。</div>
+        </div>
+        <div class="actions">
+          <button class="btn-ghost reset-temps" id="resetTemps" type="button">恢复默认间距</button>
+        </div>
+      </div>
+    </details>
+    <div class="temp-custom-tag" id="tempCustomTag">三数值间距已修改</div>
     <button class="btn" id="applyBtn">应用温度墙</button>
   </section>
 
@@ -473,14 +545,15 @@
     </div>
     <div class="mode-warn" id="boostWarn">已开启：请求各集群最高频率，温度墙仍按温度降频；系统 cooling、msm_performance 等独立上限仍会叠加。</div>
     <div class="algo-row">
-      <div>
-        <div class="card-title" style="font-size:13.5px">控制算法</div>
-        <div class="card-sub">PID·AIMD 更贴近墙温；旧版线性可回退对比</div>
+      <div class="algo-title">控制算法</div>
+      <div class="algo-controls">
+        <div class="seg" id="algoSeg">
+          <button class="seg-btn" data-algo="pid" type="button">PID</button>
+          <button class="seg-btn" data-algo="legacy" type="button">旧版线性</button>
+        </div>
+        <button class="btn-ghost adv-toggle" id="pidToggle" type="button">高级设置</button>
       </div>
-      <div class="seg" id="algoSeg">
-        <button class="seg-btn" data-algo="pid" type="button">PID</button>
-        <button class="seg-btn" data-algo="legacy" type="button">旧版线性</button>
-      </div>
+      <div class="card-sub" style="text-align:center">PID·AIMD 更贴近墙温；旧版线性可回退对比</div>
     </div>
     <div class="note" style="margin-top:12px">高性能模式只把本模块自己的 max 请求抬到硬件上限，温控墙不会关闭；内核 cooling、msm_performance 等独立上限由系统保留。要关闭本模块温控墙，请点顶部状态徽章。</div>
   </section>
@@ -517,21 +590,12 @@
     <div class="inner">
       <div class="adv-param">
         <div class="adv-head">
-          <div class="card-title" style="font-size:13.5px">PID 目标温度</div>
-          <div class="adv-val"><span id="targetVal">94</span>℃</div>
-        </div>
-        <input type="range" id="targetSlider" min="85" max="94" step="1" value="94" aria-label="PID 目标温度">
-        <div class="range-scale" id="targetScale"><span>墙下 10℃</span><span>默认 墙下 1℃</span></div>
-        <div class="adv-note">目标温度必须低于温度墙 1–10℃；目标以下 1℃ 请求满频，目标到墙之间开始回落。</div>
-      </div>
-
-      <div class="adv-param">
-        <div class="adv-head">
           <div class="card-title" style="font-size:13.5px">P 增益</div>
           <div class="adv-val"><span id="kpVal">120</span></div>
         </div>
         <input type="range" id="kpSlider" min="0" max="300" step="5" value="120" aria-label="P 增益">
         <div class="range-scale"><span>0</span><span>默认 120</span><span>300</span></div>
+        <div class="adv-note">比例增益：偏离目标越多，频率响应越强；过大会来回抖动。</div>
       </div>
 
       <div class="adv-param">
@@ -541,6 +605,7 @@
         </div>
         <input type="range" id="kiSlider" min="0" max="200" step="5" value="60" aria-label="I 增益">
         <div class="range-scale"><span>0</span><span>默认 60</span><span>200</span></div>
+        <div class="adv-note">积分增益：消除长期温度偏差；过大容易在目标附近振荡。</div>
       </div>
 
       <div class="adv-param">
@@ -550,6 +615,7 @@
         </div>
         <input type="range" id="kdSlider" min="0" max="200" step="5" value="60" aria-label="D 增益">
         <div class="range-scale"><span>0</span><span>默认 60</span><span>200</span></div>
+        <div class="adv-note">微分增益：按升温速度提前降频；过大对温度噪声更敏感。</div>
       </div>
 
       <div class="adv-param">
@@ -613,7 +679,7 @@
       <button class="btn-ghost" id="testStop" type="button" style="display:none">停止测试</button>
       <button class="btn-ghost" id="copyTest" type="button">复制报告</button>
     </div>
-    <div class="note" style="margin-top:8px">测试会自动临时提升频率上限；若系统锁频导致提升无效，测试墙会临时降到 70℃ 以观察降频。加热阶段最多 15 秒、整体最多 30 秒，可随时停止；不设温度自动停载。测试结束自动恢复用户设置。</div>
+    <div class="note" style="margin-top:8px">固定满载 15 秒，可随时停止；中途停止也会保留已采集的数据和结果。测试会临时提升频率上限；若多次采样仍被系统锁频，测试墙会临时降到 70℃。测试结束自动恢复用户设置。</div>
   </section>
 
   <details class="glass" id="zonesDetails">
@@ -652,6 +718,7 @@
   </details>
 
   <div class="note" id="footNote">数据来自内核 thermal_zone / cpufreq sysfs。</div>
+  <div class="note" style="text-align:center;margin-top:2px">内核 trip 线为只读温度阈值，本模块只写 scaling_max_freq，不修改 trip / cooling。</div>
   <div class="note" style="text-align:center;margin-top:2px">开发者：Deepseek V4.1Flash, humanquark</div>
   <div id="errbox"></div>
 </div>
@@ -815,8 +882,10 @@
   var fails = 0;
   var applying = false;
   var algo = 'pid';
-  var margin = 1;
-  var targetC = 94;
+  var margin = 5;
+  var kneeMargin = 5;
+  var targetC = 90;
+  var kneeC = 85;
   var intervalMs = 1000;
   var strength = 50;
   var timeMs = 0;
@@ -825,7 +894,7 @@
   var kd = 60;
   var floor = 600;
   var savedInterval = 1000;
-  var savedPid = {margin:1, target:94, kp:120, ki:60, kd:60, floor:600, strength:50, time:0};
+  var savedPid = {margin:5, kneeMargin:5, target:90, knee:85, kp:120, ki:60, kd:60, floor:600, strength:50, time:0};
   var intervalBusy = false;
   var pidBusy = false;
   var intervalFocused = false;
@@ -854,11 +923,10 @@
     if (!isFinite(rel) || rel >= v) rel = Math.max(40, v - 10);
     $('wallVal').textContent = v + '℃';
     if (algo === 'pid') {
-      var tgt = v - margin;
-      if (tgt < 0) tgt = 0;
-      targetC = tgt;
-      $('scaleRelease').textContent = '满频 ' + Math.max(0, tgt - 1) + '℃';
-      $('releaseSub').textContent = 'PID 目标 ' + tgt + '℃ · 硬墙 ' + v + '℃ · ' + Math.max(0, tgt - 1) + '℃ 以下请求满频';
+      targetC = Math.max(40, v - margin);
+      kneeC = Math.max(40, targetC - kneeMargin);
+      $('scaleRelease').textContent = '满频 ' + kneeC + '℃';
+      $('releaseSub').textContent = 'PID 目标 ' + targetC + '℃ · ≤' + kneeC + '℃ 满频 · 硬墙 ' + v + '℃';
     } else {
       $('scaleRelease').textContent = '释放 ' + rel + '℃';
       $('releaseSub').textContent = '≤ ' + rel + '℃ 全释放，' + v + '℃ 满限';
@@ -876,6 +944,7 @@
   var intervalSlider = $('intervalSlider');
   var intervalInput = $('intervalInput');
   var targetSlider = $('targetSlider');
+  var kneeSlider = $('kneeSlider');
   var kpSlider = $('kpSlider');
   var kiSlider = $('kiSlider');
   var kdSlider = $('kdSlider');
@@ -913,10 +982,10 @@
     var lo = Math.max(40, w - 10), hi = w - 1;
     if (lo > hi) lo = hi;
     if (!targetSlider) return;
+    targetC = clampNum(w - margin, lo, hi, hi);
+    margin = w - targetC;
     targetSlider.min = String(lo);
     targetSlider.max = String(hi);
-    targetC = clampNum(targetC, lo, hi, hi);
-    margin = w - targetC;
     setRangeUi(targetSlider, targetC, lo, hi);
     $('targetVal').textContent = String(targetC);
     var sc = $('targetScale');
@@ -924,6 +993,33 @@
       sc.children[0].textContent = lo + '℃';
       sc.children[1].textContent = hi + '℃';
     }
+    var klo = Math.max(40, targetC - 20), khi = targetC - 1;
+    if (klo > khi) klo = khi;
+    if (!kneeSlider) return;
+    kneeC = clampNum(targetC - kneeMargin, klo, khi, khi);
+    kneeMargin = targetC - kneeC;
+    kneeSlider.min = String(klo);
+    kneeSlider.max = String(khi);
+    setRangeUi(kneeSlider, kneeC, klo, khi);
+    $('kneeVal').textContent = String(kneeC);
+    var ks = $('kneeScale');
+    if (ks && ks.children.length >= 2) {
+      ks.children[0].textContent = klo + '℃';
+      ks.children[1].textContent = khi + '℃';
+    }
+    updateTempStyles();
+  }
+  function tempsAreCustom(){
+    return Math.round(margin) !== 5 || Math.round(kneeMargin) !== 5;
+  }
+  function updateTempStyles(){
+    var custom = tempsAreCustom();
+    var card = $('wallCard');
+    if (card) card.classList.toggle('temp-custom', custom);
+    var tag = $('tempCustomTag');
+    if (tag) tag.classList.toggle('show', custom);
+    var reset = $('resetTemps');
+    if (reset) reset.classList.toggle('show', custom);
   }
   function syncPidUi(){
     if (!targetSlider) return;
@@ -948,11 +1044,13 @@
     $('timeVal').textContent = String(Math.round(timeMs));
   }
   function savePidUi(){
-    savedPid = {margin:margin, target:targetC, kp:kp, ki:ki, kd:kd, floor:floor, strength:strength, time:timeMs};
+    savedPid = {margin:margin, kneeMargin:kneeMargin, target:targetC, knee:kneeC, kp:kp, ki:ki, kd:kd, floor:floor, strength:strength, time:timeMs};
   }
   function restorePidUi(){
     margin = savedPid.margin;
+    kneeMargin = (savedPid.kneeMargin !== undefined) ? savedPid.kneeMargin : 5;
     targetC = savedPid.target;
+    kneeC = (savedPid.knee !== undefined) ? savedPid.knee : targetC - kneeMargin;
     kp = savedPid.kp;
     ki = savedPid.ki;
     kd = savedPid.kd;
@@ -965,6 +1063,7 @@
   }
   function pidName(key){
     if (key === 'target') return '目标温度';
+    if (key === 'knee') return '满频温度';
     if (key === 'kp') return 'P 增益';
     if (key === 'ki') return 'I 增益';
     if (key === 'kd') return 'D 增益';
@@ -975,7 +1074,9 @@
   }
   function applyPidResult(r, okMsg){
     margin = Number(r.margin);
+    kneeMargin = Number(r.knee_margin);
     targetC = Number(r.target);
+    kneeC = Number(r.knee);
     kp = Number(r.kp);
     ki = Number(r.ki);
     kd = Number(r.kd);
@@ -983,7 +1084,9 @@
     strength = Number(r.strength);
     timeMs = Number(r.time_ms);
     if (!isFinite(margin)) margin = savedPid.margin;
+    if (!isFinite(kneeMargin)) kneeMargin = savedPid.kneeMargin;
     if (!isFinite(targetC)) targetC = savedPid.target;
+    if (!isFinite(kneeC)) kneeC = targetC - kneeMargin;
     if (!isFinite(kp)) kp = savedPid.kp;
     if (!isFinite(ki)) ki = savedPid.ki;
     if (!isFinite(kd)) kd = savedPid.kd;
@@ -1171,7 +1274,7 @@
     el.addEventListener('touchcancel', endSliderTouch);
     el.addEventListener('change', function(){
       endSliderTouch();
-      var v = (key === 'target') ? targetC : clampNum(el.value, 0, 100000, 0);
+      var v = (key === 'target') ? targetC : ((key === 'knee') ? kneeC : clampNum(el.value, 0, 100000, 0));
       applyPid(key, v);
     });
   }
@@ -1186,9 +1289,47 @@
     var lo = Math.max(40, w - 10), hi = w - 1;
     targetC = clampNum(v, lo, hi, targetC);
     margin = w - targetC;
+    if (targetC - kneeMargin < 40) kneeMargin = Math.max(1, targetC - 40);
+    updateSliderUi(w, lastData ? lastData.release : w - 10);
+  });
+  bindPidSlider(kneeSlider, 'knee', function(v){
+    var w = configWallNow();
+    targetC = Math.max(40, w - margin);
+    var klo = Math.max(40, targetC - 20), khi = targetC - 1;
+    if (klo > khi) klo = khi;
+    kneeC = clampNum(v, klo, khi, kneeC);
+    kneeMargin = targetC - kneeC;
     updateSliderUi(w, lastData ? lastData.release : w - 10);
   });
   $('resetPid').addEventListener('click', function(){ applyPidReset(); });
+  var resetTempsBtn = $('resetTemps');
+  if (resetTempsBtn) resetTempsBtn.addEventListener('click', function(){
+    if (pidBusy) return;
+    pidBusy = true;
+    ctl('reset-temps', 8000).then(function(out){
+      pidBusy = false;
+      var r = null;
+      try { r = JSON.parse(String(out).trim()); } catch(e) {}
+      if (r && r.ok) {
+        applyPidResult(r, '三数值间距已恢复默认');
+      } else {
+        restorePidUi();
+        toast('恢复失败' + (r && r.err ? ': ' + r.err : ''));
+        refresh();
+      }
+    }, function(err){
+      pidBusy = false;
+      restorePidUi();
+      toast('恢复失败: ' + (err && err.message ? err.message : '命令错误'));
+      refresh();
+    });
+  });
+  var pidToggleBtn = $('pidToggle');
+  if (pidToggleBtn) pidToggleBtn.addEventListener('click', function(){
+    var pd = $('pidDetails');
+    if (!pd || algo === 'legacy') return;
+    pd.open = !pd.open;
+  });
 
   function applyWall(v){
     if (applying) return;
@@ -1358,6 +1499,7 @@
     if (v === 'inconclusive') return '无法判断';
     if (v === 'error') return '错误';
     if (v === 'cancelled') return '已停止';
+    if (v === 'incomplete') return '未完成（已保留数据）';
     return '未测试';
   }
   function fmtMs(v){
@@ -1414,14 +1556,23 @@
     var metrics = [];
     if (st.peak_c !== null && st.peak_c !== undefined) metrics.push(['峰值', st.peak_c + '℃']);
     if (st.wall !== null && st.wall !== undefined) metrics.push(['温度墙', st.wall + '℃']);
+    if (Number(st.wall_reduced) === 1 && st.original_wall !== undefined) metrics.push(['原温度墙', st.original_wall + '℃']);
     metrics.push(['越墙', Number(st.crossed) ? '是' : '否']);
     metrics.push(['控制响应', fmtMs(st.control_ms)]);
     metrics.push(['回墙（带载）', fmtMs(st.recover_ms)]);
+    if (st.freq_release_ms !== null && st.freq_release_ms !== undefined) metrics.push(['频率释放', fmtMs(st.freq_release_ms)]);
     if (Number(st.recover_after_stop_ms) >= 0) metrics.push(['回墙（停载后）', fmtMs(st.recover_after_stop_ms)]);
     if (st.algo) metrics.push(['算法', st.algo === 'pid' ? 'PID·AIMD' : '旧版线性']);
-    if (st.boost_ok !== null && st.boost_ok !== undefined) metrics.push(['自动提速', Number(st.boost_ok) ? '生效' : '被系统锁频']);
+    if (st.boost_ok !== null && st.boost_ok !== undefined) {
+      var boostText = Number(st.boost_ok) ? '生效' :
+        (st.boost_reason === 'module_thermal' ? '被模块温控抑制' :
+         (st.boost_reason === 'system_limit' ? '被系统限制' : '未生效'));
+      metrics.push(['自动提速', boostText]);
+    }
     if (Number(st.wall_reduced) === 1) metrics.push(['测试墙', '临时 70℃']);
     if (st.cores) metrics.push(['负载核数', st.cores]);
+    if (st.sample_count) metrics.push(['采样数', st.sample_count]);
+    if (Number(st.complete) === 0) metrics.push(['完整', '否（中断）']);
     if (st.elapsed_ms !== null && st.elapsed_ms !== undefined) metrics.push(['耗时', (Number(st.elapsed_ms) / 1000).toFixed(1) + 's']);
     var html = '<div class="test-verdict ' + esc(verdict) + '">' + esc(verdictLabel(verdict)) + '</div>';
     html += '<div class="test-reason">' + esc(st.reason || '') + '</div>';
@@ -1734,7 +1885,7 @@
         applied = 0;
         return 0;
       }
-      knee = targetM - 1000;
+      knee = (target - (settings.kneeMargin || 5)) * 1000;
       if (targetM <= relM) {
         knee = targetM;
         outRaw = (t <= targetM) ? 1000 : settings.floor * (wallM - t) / (wallM - targetM);
@@ -1864,7 +2015,7 @@
     }
     if (trip > 0) {
       a.push('<line x1="'+L+'" y1="'+YT(trip).toFixed(2)+'" x2="'+(W-R)+'" y2="'+YT(trip).toFixed(2)+'" class="trip-line"/>');
-      a.push('<text x="'+(L+3)+'" y="'+(YT(trip)-3).toFixed(2)+'" class="line-label">内核降频 '+Math.round(trip)+'℃</text>');
+      a.push('<text x="'+(L+3)+'" y="'+(YT(trip)-3).toFixed(2)+'" class="line-label">内核 trip（只读） '+Math.round(trip)+'℃</text>');
     }
     var tempPts = [], freqPts = [];
     for (var si = 0; si < samples.length; si++) {
@@ -1882,7 +2033,7 @@
       if (!isFinite(rel)) rel = wall - 10;
       if (rel >= wall) rel = Math.max(40, wall - 10);
       pred = buildPrediction(samples, {
-        wall:wall, margin:margin, release:rel, strength:strength, time:timeMs, kp:kp, ki:ki, kd:kd,
+        wall:wall, margin:margin, kneeMargin:kneeMargin, release:rel, strength:strength, time:timeMs, kp:kp, ki:ki, kd:kd,
         floor:floor, algo:algo, boost:true
       }, main);
     }
@@ -1901,7 +2052,7 @@
         '<span class="lg-freq"><i></i>主频</span>' +
         '<span class="lg-wall"><i></i>模块墙</span>' +
         (showTestWall ? '<span class="lg-wall"><i></i>测试墙</span>' : '') +
-        '<span class="lg-trip"><i></i>内核降频</span>' +
+        '<span class="lg-trip"><i></i>内核 trip（只读）</span>' +
         (pred ? '<span class="lg-pred"><i></i>预测（当前参数）</span>' : '');
     }
   }
@@ -1925,6 +2076,20 @@
     for (var i = 0; i < bs.length; i++) {
       bs[i].classList.toggle('active', bs[i].getAttribute('data-algo') === algo);
     }
+    var pd = $('pidDetails');
+    if (pd) {
+      var legacy = (algo !== 'pid');
+      pd.classList.toggle('disabled', legacy);
+      if (legacy) pd.open = false;
+    }
+    var wd = $('wallDetails');
+    if (wd) {
+      var legacy2 = (algo !== 'pid');
+      wd.classList.toggle('disabled', legacy2);
+      if (legacy2) wd.open = false;
+    }
+    var pt = $('pidToggle');
+    if (pt) pt.disabled = (algo !== 'pid');
   }
 
   function cpuLabel(cpus){
@@ -1964,11 +2129,17 @@
 
     algo = (d.algo === 'legacy') ? 'legacy' : 'pid';
     margin = Number(d.margin);
-    if (!isFinite(margin) || margin < 1) margin = 1;
+    if (!isFinite(margin) || margin < 1) margin = 5;
+    kneeMargin = Number(d.knee_margin);
+    if (!isFinite(kneeMargin) || kneeMargin < 1) kneeMargin = 5;
     targetC = Number(d.target);
     if (!isFinite(targetC)) targetC = Number(d.wall) || 95;
+    kneeC = Number(d.knee);
+    if (!isFinite(kneeC)) kneeC = targetC - kneeMargin;
     wallOff = (Number(d.wall_off) === 1);
-    manualNeeded = (d.state === 'manual') || (wallOff && Number(d.manual_enabled) !== 1);
+    var offReason = d.off_reason ? String(d.off_reason) : '';
+    var userDisabled = (Number(d.user_off) === 1) || (offReason === 'user');
+    manualNeeded = (d.state === 'manual') || (wallOff && Number(d.manual_enabled) !== 1 && !userDisabled);
     preflightSafe = !d.preflight || Number(d.preflight.safe) !== 0;
     preflightReason = (d.preflight && d.preflight.reason) ? String(d.preflight.reason) : 'unknown';
     startupLoop = Number(d.startup_loop) === 1;
@@ -2003,6 +2174,15 @@
     if (manualNote) {
       manualNote.style.display = manualNeeded ? '' : 'none';
       if (manualNeeded) {
+        var pf = d.preflight || {};
+        var details = [];
+        if (pf.profile) details.push('设备档案：' + pf.profile);
+        if (pf.unexpected_zones) details.push('未预料的温区：' + pf.unexpected_zones);
+        if (pf.unexpected_cooling) details.push('未预料的温控组件：' + pf.unexpected_cooling);
+        if (pf.unexpected_limiters) details.push('未预料的限频逻辑：' + pf.unexpected_limiters);
+        if (pf.warnings) details.push('预检提示：' + pf.warnings);
+        if (pf.detail) details.push('预检详情：' + pf.detail);
+        $('manualDetailsText').textContent = details.length ? details.join('\n') : '（开机预检没有记录到更具体的未预料项）';
         $('manualNoteText').textContent = '开机只读预检发现未预料的温控逻辑或外部频率限制：为安全起见，本模块尚未启用温度墙。请先展开并复制“诊断数据（复制给开发者）”，确认后再手动启用。';
         $('manualNoteReason').textContent = '预检原因：' + preflightReason +
           (d.preflight && d.preflight.detail ? ' · ' + String(d.preflight.detail) : '') +
@@ -2066,9 +2246,13 @@
     if (!intervalBusy && !intervalFocused && !interacting) updateIntervalUi(im, true);
     if (!pidBusy && !interacting) {
       margin = Number(d.margin);
-      if (!isFinite(margin) || margin < 1) margin = 1;
+      if (!isFinite(margin) || margin < 1) margin = 5;
+      kneeMargin = Number(d.knee_margin);
+      if (!isFinite(kneeMargin) || kneeMargin < 1) kneeMargin = 5;
       targetC = Number(d.target);
       if (!isFinite(targetC)) targetC = (Number(d.wall) || 95) - margin;
+      kneeC = Number(d.knee);
+      if (!isFinite(kneeC)) kneeC = targetC - kneeMargin;
       kp = Number(d.kp); if (!isFinite(kp)) kp = 120;
       ki = Number(d.ki); if (!isFinite(ki)) ki = 60;
       kd = Number(d.kd); if (!isFinite(kd)) kd = 60;
