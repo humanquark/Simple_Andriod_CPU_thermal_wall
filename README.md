@@ -7,6 +7,10 @@
 `thermal_wall_95`。不修改内核 trip、冷却设备、governor、`scaling_min_freq` 或
 vendor 文件。
 
+## 写在前面
+
+我是humanquark，这个项目确实没有一行代码是我本人写出来的，完全依靠deepseek，事实上我只是一个初中生，由于学业繁忙，我将竭力依靠ai修复和改进这个项目，但没法保证这个模块实现理想效果。
+
 ## 功能
 
 - 自动发现 1–4 个 `cpufreq` 集群和 CPU 结温区；当前实测机型为一加 Ace 6（SM8750）。
