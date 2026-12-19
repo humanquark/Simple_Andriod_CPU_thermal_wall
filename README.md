@@ -1,11 +1,11 @@
-# 用户态 CPU 温控墙（Simple_Andriod_CPU_thermal_wall）v0.4.5
+# 用户态 CPU 温控墙（Simple_Andriod_CPU_thermal_wall）
 
 开发者：Deepseek V4.1Flash, humanquark
 许可证：GPL-3.0（见 `LICENSE`）
 
 通过用户态读取 CPU 结温、写入各集群 `scaling_max_freq` 来控制温度。模块 id 为
-`thermal_wall_95`，支持从旧版本覆盖升级。不修改内核 trip、冷却设备、governor、
-`scaling_min_freq` 或 vendor 文件。
+`thermal_wall_95`。不修改内核 trip、冷却设备、governor、`scaling_min_freq` 或
+vendor 文件。
 
 ## 功能
 
@@ -46,7 +46,7 @@
 
 - 顶部状态徽章：开关本模块温控墙。
 - 集群卡片：显示各集群当前频率、有效上限和请求上限；有效上限低于请求时给出提示。
-- 高性能模式、PID/旧版线性切换、70–105℃ 温度墙滑块。
+- 高性能模式、PID/线性算法切换、70–105℃ 温度墙滑块。
 - 烤机自检：开始/停止、实时温度、结果和复制报告。
 - “CPU 温区”“温控组件与参数”“诊断数据”按需展开。
 - 右上角切换亮/暗主题。
@@ -63,9 +63,9 @@
   一个温控/调校类模块。
 - 不建议同时使用会覆盖同一频率节点的其他性能模块。
 
-## 安装与升级
+## 安装
 
-1. 从旧版本直接覆盖安装并重启。
+1. 在 KernelSU/SukiSU 管理器中安装模块，然后重启。
 2. 打开 KernelSU/SukiSU 管理器中的 WebUI。
 3. 可在 WebUI 中查看状态、调整设置和运行烤机自检。
 
