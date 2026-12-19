@@ -39,6 +39,8 @@ DEFAULT_PRIME_CEIL=4320000
 DEFAULT_SILVER_MIN=384000
 DEFAULT_PRIME_MIN=1017600
 REASSERT_SEC=30
+FAST_BAND_C=10
+FAST_SLEEP=0.2
 
 WALL_C=95
 RELEASE_C=85
@@ -94,6 +96,23 @@ norm_num() {
         OUT_NUM=$_nn
     done
     [ -z "$OUT_NUM" ] && OUT_NUM=0
+}
+
+# 读取 /proc/uptime 到毫秒（内置 read，不 fork；避免热循环里每轮 date）
+uptime_ms() {
+    local up sec frac
+    IFS=' ' read -r up _ < /proc/uptime 2>/dev/null
+    case "$up" in
+        *.*) sec=${up%.*}; frac=${up#*.} ;;
+        *) sec=$up; frac=00 ;;
+    esac
+    case "$sec" in ''|*[!0-9]*) sec=0 ;; esac
+    case "$frac" in
+        [0-9]) frac="${frac}0" ;;
+        [0-9][0-9]) ;;
+        *) frac=00 ;;
+    esac
+    OUT_MS=$(( sec * 1000 + frac * 10 ))
 }
 
 load_cfg() {
@@ -240,8 +259,8 @@ resolve_freq() {
 # 维护本守护自己的 max 请求。
 # lastreq = 上次写入的请求值（不是读回的聚合值），lastts = 上次写入时间。
 apply_cluster() {
-    local cpu=$1 target=$2 lastreq=$3 lastts=$4
-    local node cur mn now write new
+    local cpu=$1 target=$2 lastreq=$3 lastts=$4 now=$5
+    local node cur mn write new
 
     OUT_REQ=$lastreq
     OUT_TS=$lastts
@@ -260,9 +279,6 @@ apply_cluster() {
 
     mn=""
     IFS= read -r mn < "${node%/*}/scaling_min_freq" 2>/dev/null
-
-    now=$(date +%s 2>/dev/null)
-    case "$now" in ''|*[!0-9]*) now=0 ;; esac
 
     write=0
     if [ "$lastreq" != "$target" ]; then
@@ -349,14 +365,14 @@ fi
 load_min
 load_ceil
 load_tables
-TBL_TS=$(date +%s 2>/dev/null)
-case "$TBL_TS" in ''|*[!0-9]*) TBL_TS=0 ;; esac
+uptime_ms
+TBL_TS=$(( OUT_MS / 1000 ))
 scan_zones
 [ -z "$ZONES" ] && log_now "warning: no cpu-* thermal zone found under $SYS"
 
 while :; do
-    _now=$(date +%s 2>/dev/null)
-    case "$_now" in ''|*[!0-9]*) _now=0 ;; esac
+    uptime_ms
+    _now=$(( OUT_MS / 1000 ))
 
     load_cfg
     load_ceil
@@ -416,10 +432,10 @@ while :; do
             _t6=$_raw6
         fi
 
-        apply_cluster 0 "$_t0" "$REQ0" "$REQ_TS0"
+        apply_cluster 0 "$_t0" "$REQ0" "$REQ_TS0" "$_now"
         REQ0=$OUT_REQ
         REQ_TS0=$OUT_TS
-        apply_cluster 6 "$_t6" "$REQ6" "$REQ_TS6"
+        apply_cluster 6 "$_t6" "$REQ6" "$REQ_TS6" "$_now"
         REQ6=$OUT_REQ
         REQ_TS6=$OUT_TS
 
@@ -450,8 +466,10 @@ while :; do
        [ "$_t6" != "$PREV_T6" ] || [ "$_m0" != "$PREV_M0" ] || \
        [ "$_m6" != "$PREV_M6" ]; then
         if [ "$_state" != "$PREV_STATE" ] || [ $(( _now - STATE_TS )) -ge 10 ]; then
+            _epoch=$(date +%s 2>/dev/null)
+            case "$_epoch" in ''|*[!0-9]*) _epoch=0 ;; esac
             printf '{"ts":%s,"temp":%s,"wall":%s,"release":%s,"state":"%s","sensor":%s,"target":[%s,%s],"max":[%s,%s]}\n' \
-                "$_now" "${_maxt:-0}" "$WALL_C" "$RELEASE_C" "$_state" "$_valid" \
+                "$_epoch" "${_maxt:-0}" "$WALL_C" "$RELEASE_C" "$_state" "$_valid" \
                 "$_t0" "$_t6" "$_m0" "$_m6" > "$STATE.tmp" 2>/dev/null && \
                 mv -f "$STATE.tmp" "$STATE" 2>/dev/null
             STATE_TS=$_now
@@ -473,5 +491,10 @@ while :; do
         esac
     fi
 
-    sleep "$INTERVAL"
+    # 墙附近自适应快轮询（0.2s），远离墙时按 INTERVAL 慢轮询，降低常驻开销
+    if [ "$_valid" = 1 ] && [ "$_tc" -ge $(( WALL_C - FAST_BAND_C )) ]; then
+        sleep "$FAST_SLEEP"
+    else
+        sleep "$INTERVAL"
+    fi
 done
