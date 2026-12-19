@@ -1,6 +1,6 @@
 #!/system/bin/sh
-# thermal_ctl.sh v4.1.1 — WebUI 调用的查询/设置脚本
-# 用法: thermal_ctl.sh status | set <wall> | components | log
+# thermal_ctl.sh v4.2.0 — WebUI 调用的查询/设置脚本
+# 用法: thermal_ctl.sh status | set <wall> | set-algo <pid|legacy> | components | log
 
 PATH=/system/bin:/system/xbin:/vendor/bin:/odm/bin:$PATH
 export PATH
@@ -27,10 +27,14 @@ DEFAULT_SILVER_CEIL=3532800
 DEFAULT_PRIME_CEIL=4320000
 DEFAULT_SILVER_MIN=384000
 DEFAULT_PRIME_MIN=1017600
+DEFAULT_MARGIN_C=2
 
 WALL_C=95
 RELEASE_C=85
 INTERVAL=1
+MARGIN_C=$DEFAULT_MARGIN_C
+ALGO="pid"
+ALGO_FILE="$DIR/algo"
 SILVER_CEIL=""
 PRIME_CEIL=""
 C0_MIN=$DEFAULT_SILVER_MIN
@@ -82,13 +86,14 @@ to_c() {
 }
 
 load_cfg() {
-    local w=95 r=85 i=1 k v
+    local w=95 r=85 i=1 m=$DEFAULT_MARGIN_C k v
     if [ -f "$CFG" ]; then
         while IFS='=' read -r k v; do
             case "$k" in
                 WALL_C) if is_uint "$v"; then norm_num "$v"; w=$OUT_NUM; fi ;;
                 RELEASE_C) if is_uint "$v"; then norm_num "$v"; r=$OUT_NUM; fi ;;
                 INTERVAL) if is_uint "$v"; then norm_num "$v"; i=$OUT_NUM; fi ;;
+                MARGIN_C) if is_uint "$v"; then norm_num "$v"; m=$OUT_NUM; fi ;;
             esac
         done < "$CFG"
     fi
@@ -101,9 +106,12 @@ load_cfg() {
     fi
     [ "$i" -lt 1 ] && i=1
     [ "$i" -gt 10 ] && i=10
+    [ "$m" -lt 1 ] && m=1
+    [ "$m" -gt 10 ] && m=10
     WALL_C=$w
     RELEASE_C=$r
     INTERVAL=$i
+    MARGIN_C=$m
 }
 
 load_min() {
@@ -153,6 +161,25 @@ version() {
     VER=$OUT_STR
 }
 
+read_algo() {
+    local a=""
+    if [ -f "$ALGO_FILE" ]; then
+        IFS= read -r a < "$ALGO_FILE" 2>/dev/null
+    fi
+    case "$a" in
+        pid|legacy) ALGO=$a ;;
+        *) ALGO=pid ;;
+    esac
+}
+
+target_temp() {
+    if [ "$ALGO" = "pid" ]; then
+        TARGET_C=$(( WALL_C - MARGIN_C ))
+    else
+        TARGET_C=$WALL_C
+    fi
+}
+
 pid_alive() {
     local p="$1" pat="$2"
     is_uint "$p" || return 1
@@ -193,6 +220,8 @@ cooling_limited() {
 load_min
 load_ceil
 load_cfg
+read_algo
+target_temp
 version
 
 case "$1" in
@@ -273,8 +302,8 @@ status)
     sanitize "$s_gov"; s_gov=$OUT_STR
     sanitize "$p_gov"; p_gov=$OUT_STR
 
-    printf '{"ts":%s,"version":"%s","wall":%s,"wall_min":%s,"wall_max":%s,"release":%s,"interval":%s,"daemon":%s,"watchdog":%s,"sensor":%s,"cool":%s,"cpu_temp":%s,"state":"%s","freq":{"silver":{"cur":%s,"max":%s,"min":%s,"ceil":%s,"gov":"%s"},"prime":{"cur":%s,"max":%s,"min":%s,"ceil":%s,"gov":"%s"}},"zones":[%s]}\n' \
-        "$now" "$VER" "$WALL_C" "$MIN_WALL" "$MAX_WALL" "$RELEASE_C" "$INTERVAL" "$daemon" "$wd" "$sensor" "$cool" "$tc" "$state" \
+    printf '{"ts":%s,"version":"%s","wall":%s,"wall_min":%s,"wall_max":%s,"release":%s,"interval":%s,"algo":"%s","margin":%s,"target":%s,"daemon":%s,"watchdog":%s,"sensor":%s,"cool":%s,"cpu_temp":%s,"state":"%s","freq":{"silver":{"cur":%s,"max":%s,"min":%s,"ceil":%s,"gov":"%s"},"prime":{"cur":%s,"max":%s,"min":%s,"ceil":%s,"gov":"%s"}},"zones":[%s]}\n' \
+        "$now" "$VER" "$WALL_C" "$MIN_WALL" "$MAX_WALL" "$RELEASE_C" "$INTERVAL" "$ALGO" "$MARGIN_C" "$TARGET_C" "$daemon" "$wd" "$sensor" "$cool" "$tc" "$state" \
         "$s_cur" "$s_max" "$s_min" "$SILVER_CEIL" "$s_gov" \
         "$p_cur" "$p_max" "$p_min" "$PRIME_CEIL" "$p_gov" "$zjson"
     ;;
@@ -293,7 +322,7 @@ set)
     fi
     rel=$(( wall - 10 ))
     [ "$rel" -lt 40 ] && rel=40
-    if printf 'WALL_C=%s\nRELEASE_C=%s\nINTERVAL=%s\n' "$wall" "$rel" "$INTERVAL" > "$CFG.tmp" 2>/dev/null && \
+    if printf 'WALL_C=%s\nRELEASE_C=%s\nINTERVAL=%s\nMARGIN_C=%s\n' "$wall" "$rel" "$INTERVAL" "$MARGIN_C" > "$CFG.tmp" 2>/dev/null && \
        mv -f "$CFG.tmp" "$CFG" 2>/dev/null; then
         printf '{"ok":true,"wall":%s,"release":%s}\n' "$wall" "$rel"
     else
@@ -302,9 +331,24 @@ set)
     fi
     ;;
 
+set-algo)
+    a=$2
+    case "$a" in
+        pid|legacy) ;;
+        *) echo '{"ok":false,"err":"bad_algo"}'; exit 0 ;;
+    esac
+    if printf '%s\n' "$a" > "$ALGO_FILE.tmp" 2>/dev/null && \
+       mv -f "$ALGO_FILE.tmp" "$ALGO_FILE" 2>/dev/null; then
+        printf '{"ok":true,"algo":"%s"}\n' "$a"
+    else
+        rm -f "$ALGO_FILE.tmp" 2>/dev/null
+        echo '{"ok":false,"err":"write_failed"}'
+    fi
+    ;;
+
 components)
     echo "=== thermal_wall v$VER ==="
-    echo "wall=$WALL_C release=$RELEASE_C interval=$INTERVAL"
+    echo "wall=$WALL_C release=$RELEASE_C margin=$MARGIN_C target=$TARGET_C algo=$ALGO interval=$INTERVAL"
     read_pid "$PIDFILE"
     if pid_alive "$OUT_PID" "thermal_daemon.sh"; then
         echo "daemon=$OUT_PID (running)"
@@ -466,6 +510,6 @@ log)
     ;;
 
 *)
-    echo "usage: thermal_ctl.sh status|set <wall>|components|log"
+    echo "usage: thermal_ctl.sh status|set <wall>|set-algo <pid|legacy>|components|log"
     ;;
 esac

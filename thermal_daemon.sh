@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# thermal_wall daemon v4.1.1 — userspace CPU 温控
+# thermal_wall daemon v4.2.0 — userspace CPU 温控
 #
 # 关键点（与 4.1.0 不同）：
 # - scaling_max_freq 写入的是 cpufreq policy 的一个 max QoS 请求，不是硬覆盖。
@@ -29,6 +29,7 @@ CEIL_FILE="$DIR/ceilings"
 STATE="$DIR/state.json"
 PIDFILE="$DIR/daemon.pid"
 LOG="$DIR/daemon.log"
+ALGO_FILE="$DIR/algo"
 
 MIN_WALL=70
 MAX_WALL=105
@@ -41,10 +42,13 @@ DEFAULT_PRIME_MIN=1017600
 REASSERT_SEC=30
 FAST_BAND_C=10
 FAST_SLEEP=0.2
+DEFAULT_MARGIN_C=2
 
 WALL_C=95
 RELEASE_C=85
 INTERVAL=1
+MARGIN_C=$DEFAULT_MARGIN_C
+ALGO="pid"
 SILVER_CEIL=$DEFAULT_SILVER_CEIL
 PRIME_CEIL=$DEFAULT_PRIME_CEIL
 C0_MIN=$DEFAULT_SILVER_MIN
@@ -65,6 +69,12 @@ PREV_M6=""
 STATE_TS=0
 LAST_EVT_LOG=0
 LOG_CHECK_TS=0
+ALGO_PREV=""
+CTRL_SIG_PREV=""
+BIAS=0
+SLOPE_F=0
+PREV_MC=""
+PREV_MS=0
 
 log_now() {
     printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" "$*" >> "$LOG" 2>/dev/null
@@ -112,11 +122,14 @@ uptime_ms() {
         [0-9][0-9]) ;;
         *) frac=00 ;;
     esac
+    # 08 之类的两位小数不能直接进 $(( ))（会被当八进制），先归一化
+    norm_num "$sec"; sec=$OUT_NUM
+    norm_num "$frac"; frac=$OUT_NUM
     OUT_MS=$(( sec * 1000 + frac * 10 ))
 }
 
 load_cfg() {
-    local w=95 r=85 i=1 k v
+    local w=95 r=85 i=1 m=$DEFAULT_MARGIN_C k v
     if [ -f "$CFG" ]; then
         while IFS='=' read -r k v; do
             case "$k" in
@@ -128,6 +141,9 @@ load_cfg() {
                     ;;
                 INTERVAL)
                     if is_uint "$v"; then norm_num "$v"; i=$OUT_NUM; fi
+                    ;;
+                MARGIN_C)
+                    if is_uint "$v"; then norm_num "$v"; m=$OUT_NUM; fi
                     ;;
             esac
         done < "$CFG"
@@ -141,9 +157,12 @@ load_cfg() {
     fi
     [ "$i" -lt "$MIN_INTERVAL" ] && i=$MIN_INTERVAL
     [ "$i" -gt "$MAX_INTERVAL" ] && i=$MAX_INTERVAL
+    [ "$m" -lt 1 ] && m=1
+    [ "$m" -gt 10 ] && m=10
     WALL_C=$w
     RELEASE_C=$r
     INTERVAL=$i
+    MARGIN_C=$m
 }
 
 load_min() {
@@ -211,6 +230,7 @@ scan_zones() {
 to_c() {
     local sg nu
     OUT_C=0
+    OUT_RAW=""
     case "$1" in
         ''|-) return 1 ;;
         -*) sg=-1; nu=${1#-} ;;
@@ -226,7 +246,94 @@ to_c() {
     fi
     # 未连接的传感器常报 -273，视为无效
     [ "$OUT_C" -le -100 ] && return 1
+    OUT_RAW=$1
     return 0
+}
+
+read_algo() {
+    local a=""
+    if [ -f "$ALGO_FILE" ]; then
+        IFS= read -r a < "$ALGO_FILE" 2>/dev/null
+    fi
+    case "$a" in
+        pid|legacy) OUT_ALGO=$a ;;
+        *) OUT_ALGO=pid ;;
+    esac
+}
+
+# PID + AIMD（参考 TCP 拥塞控制 / BBR 的可持续速率估计）：
+# - P: 以旧版线性斜坡作为基准（离墙越近，基准越低）。
+# - I: 在 [墙值 - margin] 处学习"可持续频率"偏差 BIAS（单位 ppm，范围 -1e6..1e6）。
+#     低于目标时加性增大，高于目标时减小；输出饱和时做抗积分饱和。
+# - D: 用过滤后的温度斜率提前减小频率，抑制冲墙/振荡。
+# - 越墙（>= 墙值）：硬压到最低，并把正的 BIAS 乘性回退 7/8（AIMD 的乘性减）。
+# 输出为 0..1e6 的归一化频率，两个簇按各自 [min,ceil] 映射。
+pid_step() {
+    local t_mc=$1 now_ms=$2 wall_c=$3 rel_c=$4 margin_c=$5
+    local wall_mc rel_mc target_mc band_c kp_ppm_c kd_permc ki_ppm_c
+    local err_mc base dterm out_raw out dt slope_raw delta
+
+    wall_mc=$(( wall_c * 1000 ))
+    rel_mc=$(( rel_c * 1000 ))
+    target_mc=$(( (wall_c - margin_c) * 1000 ))
+    band_c=$(( wall_c - rel_c ))
+    [ "$band_c" -lt 1 ] && band_c=1
+    kp_ppm_c=$(( 1000000 / band_c ))
+    kd_permc=$(( kp_ppm_c / 2000 ))
+    ki_ppm_c=$(( kp_ppm_c / 10 ))
+
+    dt=0
+    if [ -n "$PREV_MC" ]; then
+        dt=$(( now_ms - PREV_MS ))
+        [ "$dt" -lt 50 ] && dt=50
+        [ "$dt" -gt 5000 ] && dt=5000
+        slope_raw=$(( (t_mc - PREV_MC) * 1000 / dt ))
+        SLOPE_F=$(( (SLOPE_F * 3 + slope_raw) / 4 ))
+    else
+        SLOPE_F=0
+    fi
+
+    if [ "$t_mc" -le "$rel_mc" ]; then
+        base=1000000
+    elif [ "$t_mc" -ge "$wall_mc" ]; then
+        base=0
+    else
+        base=$(( (wall_mc - t_mc) * 1000000 / (wall_mc - rel_mc) ))
+    fi
+
+    dterm=$(( -(SLOPE_F * kd_permc) ))
+    [ "$dterm" -gt 250000 ] && dterm=250000
+    [ "$dterm" -lt -250000 ] && dterm=-250000
+    err_mc=$(( target_mc - t_mc ))
+
+    out_raw=$(( base + BIAS + dterm ))
+    out=$out_raw
+    [ "$out" -gt 1000000 ] && out=1000000
+    [ "$out" -lt 0 ] && out=0
+
+    if [ "$t_mc" -ge "$wall_mc" ]; then
+        out=0
+        if [ "$BIAS" -gt 0 ]; then
+            BIAS=$(( BIAS * 7 / 8 ))
+        else
+            BIAS=$(( BIAS - 10000 ))
+        fi
+    elif [ "$dt" -gt 0 ]; then
+        if [ "$out_raw" -ge 1000000 ] && [ "$err_mc" -gt 0 ]; then
+            : # 上限饱和，不继续积分
+        elif [ "$out_raw" -le 0 ] && [ "$err_mc" -lt 0 ]; then
+            : # 下限饱和，不继续积分
+        else
+            delta=$(( ki_ppm_c * err_mc * dt / 1000000 ))
+            BIAS=$(( BIAS + delta ))
+        fi
+    fi
+    [ "$BIAS" -gt 1000000 ] && BIAS=1000000
+    [ "$BIAS" -lt -1000000 ] && BIAS=-1000000
+
+    PREV_MC=$t_mc
+    PREV_MS=$now_ms
+    OUT_PPM=$out
 }
 
 # 线性映射：t <= release -> ceil；t >= wall -> min；中间线性
@@ -342,11 +449,13 @@ trap 'cleanup_pid' EXIT
 trap 'exit 0' TERM INT HUP
 
 echo $$ > "$PIDFILE" 2>/dev/null
-log_now "daemon started (v4.1.1) pid=$$ sys=$SYS"
+read_algo
+ALGO=$OUT_ALGO
+log_now "daemon started (v4.2.0) pid=$$ sys=$SYS algo=$ALGO margin=$DEFAULT_MARGIN_C"
 
 # 首次生成默认配置
 if [ ! -f "$CFG" ]; then
-    printf 'WALL_C=95\nRELEASE_C=85\nINTERVAL=1\n' > "$CFG.tmp" 2>/dev/null && \
+    printf 'WALL_C=95\nRELEASE_C=85\nINTERVAL=1\nMARGIN_C=%s\n' "$DEFAULT_MARGIN_C" > "$CFG.tmp" 2>/dev/null && \
         mv -f "$CFG.tmp" "$CFG" 2>/dev/null
 fi
 
@@ -377,6 +486,19 @@ while :; do
     load_cfg
     load_ceil
 
+    read_algo
+    ALGO=$OUT_ALGO
+    _sig="$WALL_C:$RELEASE_C:$MARGIN_C"
+    if [ "$ALGO" != "$ALGO_PREV" ] || [ "$_sig" != "$CTRL_SIG_PREV" ]; then
+        BIAS=0
+        SLOPE_F=0
+        PREV_MC=""
+        PREV_MS=0
+        ALGO_PREV=$ALGO
+        CTRL_SIG_PREV=$_sig
+        log_event "control reset: algo=$ALGO wall=$WALL_C release=$RELEASE_C margin=$MARGIN_C"
+    fi
+
     if [ -z "$ZONES" ]; then
         scan_zones
     fi
@@ -389,21 +511,23 @@ while :; do
         load_ceil
     fi
 
-    # 读 CPU 结温（只读缓存好的 cpu-* 区）
+    # 读 CPU 结温（只读缓存好的 cpu-* 区）；保留毫摄氏度供 PID 使用
     _valid=0
-    _maxt=""
+    _maxmc=""
     if [ -n "$ZONES" ]; then
         for _z in $ZONES; do
             _t=""
             IFS= read -r _t < "$_z/temp" 2>/dev/null
             if to_c "$_t"; then
-                if [ -z "$_maxt" ] || [ "$OUT_C" -gt "$_maxt" ]; then
-                    _maxt=$OUT_C
+                if [ -z "$_maxmc" ] || [ "$OUT_RAW" -gt "$_maxmc" ]; then
+                    _maxmc=$OUT_RAW
                 fi
                 _valid=1
             fi
         done
     fi
+    _maxt=""
+    [ "$_valid" = 1 ] && _maxt=$(( _maxmc / 1000 ))
 
     _state="unknown"
     _t0=0
@@ -414,10 +538,17 @@ while :; do
     if [ "$_valid" = 1 ]; then
         _tc=$_maxt
 
-        calc_freq "$_tc" "$SILVER_CEIL" "$C0_MIN" "$WALL_C" "$RELEASE_C"
-        _raw0=$OUT_FREQ
-        calc_freq "$_tc" "$PRIME_CEIL" "$C6_MIN" "$WALL_C" "$RELEASE_C"
-        _raw6=$OUT_FREQ
+        if [ "$ALGO" = "pid" ]; then
+            pid_step "$_maxmc" "$OUT_MS" "$WALL_C" "$RELEASE_C" "$MARGIN_C"
+            _out0=$OUT_PPM
+            _raw0=$(( C0_MIN + (SILVER_CEIL - C0_MIN) * _out0 / 1000000 ))
+            _raw6=$(( C6_MIN + (PRIME_CEIL - C6_MIN) * _out0 / 1000000 ))
+        else
+            calc_freq "$_tc" "$SILVER_CEIL" "$C0_MIN" "$WALL_C" "$RELEASE_C"
+            _raw0=$OUT_FREQ
+            calc_freq "$_tc" "$PRIME_CEIL" "$C6_MIN" "$WALL_C" "$RELEASE_C"
+            _raw6=$OUT_FREQ
+        fi
 
         if [ -n "$TBL0" ]; then
             resolve_freq "$_raw0" "$TBL0" "$C0_MIN"
@@ -454,6 +585,9 @@ while :; do
     else
         # 读不到温度：绝对不做任何频率写操作；保持现状
         log_event "没有可用的 cpu-* 温度读数，本轮不调整频率"
+        PREV_MC=""
+        SLOPE_F=0
+        PREV_MS=0
         IFS= read -r _m0 < "$SYS/devices/system/cpu/cpu0/cpufreq/scaling_max_freq" 2>/dev/null
         IFS= read -r _m6 < "$SYS/devices/system/cpu/cpu6/cpufreq/scaling_max_freq" 2>/dev/null
         is_uint "$_m0" || _m0=0
@@ -468,8 +602,8 @@ while :; do
         if [ "$_state" != "$PREV_STATE" ] || [ $(( _now - STATE_TS )) -ge 10 ]; then
             _epoch=$(date +%s 2>/dev/null)
             case "$_epoch" in ''|*[!0-9]*) _epoch=0 ;; esac
-            printf '{"ts":%s,"temp":%s,"wall":%s,"release":%s,"state":"%s","sensor":%s,"target":[%s,%s],"max":[%s,%s]}\n' \
-                "$_epoch" "${_maxt:-0}" "$WALL_C" "$RELEASE_C" "$_state" "$_valid" \
+            printf '{"ts":%s,"temp":%s,"wall":%s,"release":%s,"margin":%s,"algo":"%s","bias":%s,"slope":%s,"state":"%s","sensor":%s,"target":[%s,%s],"max":[%s,%s]}\n' \
+                "$_epoch" "${_maxt:-0}" "$WALL_C" "$RELEASE_C" "$MARGIN_C" "$ALGO" "$BIAS" "$SLOPE_F" "$_state" "$_valid" \
                 "$_t0" "$_t6" "$_m0" "$_m6" > "$STATE.tmp" 2>/dev/null && \
                 mv -f "$STATE.tmp" "$STATE" 2>/dev/null
             STATE_TS=$_now
