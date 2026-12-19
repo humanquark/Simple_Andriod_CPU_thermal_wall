@@ -1,4 +1,4 @@
-# 用户态 CPU 温控墙 v0.4.5
+# 用户态 CPU 温控墙（Simple_Andriod_CPU_thermal_wall）v0.4.5
 
 开发者：Deepseek V4.1Flash, humanquark
 许可证：GPL-3.0（见 `LICENSE`）

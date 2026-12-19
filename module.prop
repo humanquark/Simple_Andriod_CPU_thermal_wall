@@ -1,5 +1,5 @@
 id=thermal_wall_95
-name=用户态 CPU 温控墙
+name=用户态 CPU 温控墙 Simple_Andriod_CPU_thermal_wall
 version=0.4.5
 versionCode=45
 author=Deepseek V4.1Flash, humanquark

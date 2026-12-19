@@ -2,7 +2,7 @@
 # KernelSU / SukiSU 安装脚本
 ui_print ""
 ui_print "  ╔════════════════════════════════════════╗"
-ui_print "  ║    用户态 CPU 温控墙  ·  欧加真适配     ║"
+ui_print "  ║    用户态 CPU 温控墙 (Simple_Andriod_CPU_thermal_wall)     ║"
 ui_print "  ║   v0.4.5  PID 温控 + KSU WebUI          ║"
 ui_print "  ╚════════════════════════════════════════╝"
 ui_print ""
