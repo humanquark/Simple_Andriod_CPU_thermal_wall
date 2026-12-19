@@ -7,6 +7,12 @@ daemon.log
 restart
 unlock
 algo
+boost
+wall_off
+device.info
+zones.list
+zones.kind
+.v45
 test.json
 test.status
 test.pid
