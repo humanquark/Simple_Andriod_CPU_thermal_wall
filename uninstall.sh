@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# userspace thermal wall uninstall v0.5.0-pre5
+# userspace thermal wall uninstall v0.5.0-pre6
 # 停止看门狗/守护，把所有已发现集群的 scaling_max_freq 恢复到 cpuinfo_max，
 # 并把 sysfs 权限恢复为 0444（与系统默认一致）。
 

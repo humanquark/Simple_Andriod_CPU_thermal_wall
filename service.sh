@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# userspace thermal wall service v0.5.0-pre5 — 开机启动看门狗
+# userspace thermal wall service v0.5.0-pre6 — 开机启动看门狗
 
 PATH=/system/bin:/system/xbin:/vendor/bin:/odm/bin:$PATH
 export PATH

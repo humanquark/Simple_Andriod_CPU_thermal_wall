@@ -74,6 +74,9 @@ vendor 文件。
 - “CPU 温区”“温控组件与参数”“诊断数据”按需展开。
 - 单条“诊断数据”包含预检、状态、温控组件、全部 CPU 温区 trip、cooling、
   设备/系统属性、关键频率竞争观测、启动循环保护和最近守护日志。
+- 小米/红米诊断额外包含外部温控进程、`mi_thermal_interface`/`msm_performance`/
+  `mi_schedule` 等内核模块、模块参数、CPU 频率竞争、thermal dump 路径，以及
+  只读 SU 查询候选命令清单。
 - 右上角切换亮/暗主题；背景装饰保持原有配色和径向光晕，改为缓慢动态漂移。
 
 ## 系统限制与冲突
@@ -131,7 +134,7 @@ vendor 文件。
 
 `thermal_lib.sh` 会按 `cpufreq/policy*` 发现集群，按 `cpu-*`、`cpu_*`、`cpuN*`、
 `mtktscpu*` 等发现 CPU 温区；没有 CPU 专区时会尝试 `cpuss/soc/apc` 回退，并在
-诊断中标记 `sensor_kind=fallback`。0.5.0-pre5 的开机预检只自动启用已确认的
+诊断中标记 `sensor_kind=fallback`。0.5.0-pre6 的开机预检只自动启用已确认的
 标准 CPU 温区命名；未知虚拟/厂商命名会先保持墙关闭并提示查看诊断。WebUI、烤机、
 卸载都按发现的集群工作。
 

@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# thermal_preflight.sh v0.5.0-pre5 — 保守硬件预检与诊断快照
+# thermal_preflight.sh v0.5.0-pre6 — 保守硬件预检与诊断快照
 # 只读 sysfs；不写任何 scaling/policy/cooling/thermal 节点。
 
 PATH=/system/bin:/system/xbin:/vendor/bin:/odm/bin:$PATH
@@ -167,5 +167,5 @@ if [ "$SAFE" = 1 ]; then
 fi
 [ "$SAFE" = 1 ] || [ -n "$WARN" ] || WARN="manual_enable_required"
 
-printf '{"version":"0.5.0-pre5","ts":%s,"safe":%s,"reason":"%s","reason_detail":"%s","cluster_count":%s,"zone_count":%s,"zone_kind":"%s","active_unknown_limiter":%s,"unknown_zone_count":%s,"unknown_zone_names":"%s","active_cpu_cooling":"%s","clusters":[%s],"zones":[%s],"cooling":[%s]}\n' \
+printf '{"version":"0.5.0-pre6","ts":%s,"safe":%s,"reason":"%s","reason_detail":"%s","cluster_count":%s,"zone_count":%s,"zone_kind":"%s","active_unknown_limiter":%s,"unknown_zone_count":%s,"unknown_zone_names":"%s","active_cpu_cooling":"%s","clusters":[%s],"zones":[%s],"cooling":[%s]}\n' \
     "$(date +%s 2>/dev/null || echo 0)" "$SAFE" "$REASON" "$REASON_DETAIL" "$cl" "$(printf '%s' "$CPU_ZONES" | wc -w)" "${CPU_ZONE_KIND:-none}" "${unknown:-0}" "$unknown_zone_count" "$unknown_zone_names" "${unknown_cooling_names:-}" "$clusters" "$zones" "$cool"

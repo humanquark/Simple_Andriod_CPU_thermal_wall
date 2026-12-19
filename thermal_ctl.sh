@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 用户态 CPU 温控墙 ctl v0.5.0-pre5 — WebUI 调用的查询/设置脚本
+# 用户态 CPU 温控墙 ctl v0.5.0-pre6 — WebUI 调用的查询/设置脚本
 # 用法:
 #   status | set <wall> | set-algo <pid|legacy> | set-boost <on|off>
 #   set-interval <ms> | set-pid <target|kp|ki|kd|floor|strength|time> <value>
@@ -390,6 +390,130 @@ scan_external_thermal() {
         fi
         rm -f "$DIR/.proc_thermal.tmp" "$DIR/.proc_all.tmp" 2>/dev/null
     fi
+}
+
+# 小米/红米兼容性补充数据。只在明确请求诊断时调用，不进入 status 热循环。
+# 输出只包含可公开的接口与状态，不包含进程命令行/用户数据。
+collect_xiaomi_compat_diag() {
+    local _m _l _c _p _s _src _first
+    echo "=== xiaomi compatibility diagnostic ==="
+    echo "vendor=$DEV_VENDOR brand=$DEV_BRAND manufacturer=$PROP_MANUFACTURER product_brand=$PROP_BRAND product_model=$PROP_MODEL ecosystem=MIUI/HyperOS"
+    echo "thermal_zone_read: type+temp+governor"
+    _first=1
+    for _z in "$SYS"/class/thermal/thermal_zone*; do
+        [ -d "$_z" ] || continue
+        _ty=""
+        _tv=""
+        _tg="unknown"
+        IFS= read -r _ty < "$_z/type" 2>/dev/null || _ty=unknown
+        if [ -r "$_z/governor" ]; then
+            IFS= read -r _tg < "$_z/governor" 2>/dev/null || _tg=unknown
+        fi
+        _tv=""
+        IFS= read -r _tv < "$_z/temp" 2>/dev/null || _tv=?
+        sanitize "$_ty"; _ty=$OUT_STR
+        sanitize "$_tg"; _tg=$OUT_STR
+        echo "zone=$(basename "$_z") type=$_ty temp_raw=${_tv:-?} governor=$_tg"
+    done
+    echo "external modules:"
+    if [ -r /proc/modules ]; then
+        grep -E 'thermal|cpufreq|perfservice|msm_performance|mi_thermal|mi_schedule|migt|walt|metis' /proc/modules 2>/dev/null | head -80
+    else
+        echo "(none)"
+    fi
+    echo "external related processes:"
+    ps -A -o PID,PPID,ARGS 2>/dev/null | \
+        grep -E 'thermal|mi_thermald|perfservice|joyose|msm_performance|mi_schedule|migt' | \
+        grep -Ev 'grep|thermal_ctl.sh|thermal_preflight.sh|thermal_daemon.sh|thermal_watchdog.sh|PID +PPID' | head -40
+    echo "module parameters (mi_thermal_interface/migt/msm_performance/mi_schedule):"
+    for _m in mi_thermal_interface migt msm_performance mi_schedule; do
+        if [ -d "/sys/module/$_m/parameters" ]; then
+            echo "module=$_m"
+            for _p in /sys/module/$_m/parameters/*; do
+                [ -f "$_p" ] || continue
+                _l=""
+                IFS= read -r _l < "$_p" 2>/dev/null || _l="?"
+                echo "  $(basename "$_p")=${_l:-?}"
+            done
+        fi
+    done
+    echo "cpu frequency vs requested (all discovered clusters):"
+    ci=0
+    while [ "$ci" -lt "$CL_COUNT" ]; do
+        eval "_cpu=\$CL_CPU_$ci"
+        eval "_node=\$CL_NODE_$ci"
+        _cur=""; _mx=""; _mn=""; _abs=""
+        IFS= read -r _cur < "$_node/scaling_cur_freq" 2>/dev/null || _cur=0
+        IFS= read -r _mx < "$_node/scaling_max_freq" 2>/dev/null || _mx=0
+        IFS= read -r _mn < "$_node/scaling_min_freq" 2>/dev/null || _mn=0
+        IFS= read -r _abs < "$_node/cpuinfo_max_freq" 2>/dev/null || _abs=$_mx
+        is_uint "$_cur" || _cur=0
+        is_uint "$_mx" || _mx=0
+        is_uint "$_mn" || _mn=0
+        is_uint "$_abs" || _abs=0
+        echo "cluster=$ci cpu=$_cpu cur=$_cur max=$_mx min=$_mn abs_max=$_abs"
+        ci=$(( ci + 1 ))
+    done
+    echo "system_limit_samples:"
+    _sl_first=1
+    ci=0
+    while [ "$ci" -lt "$CL_COUNT" ]; do
+        eval "_cpu=\$CL_CPU_$ci"
+        eval "_node=\$CL_NODE_$ci"
+        _mx=""; _abs=""
+        IFS= read -r _mx < "$_node/scaling_max_freq" 2>/dev/null || _mx=0
+        IFS= read -r _abs < "$_node/cpuinfo_max_freq" 2>/dev/null || _abs=$_mx
+        is_uint "$_mx" || _mx=0
+        is_uint "$_abs" || _abs=0
+        if [ "$_abs" -gt 0 ] && [ "$_mx" -gt 0 ] && [ "$_mx" -lt $(( _abs * 95 / 100 )) ]; then
+            echo "cluster=$ci cpu=$_cpu effective_max=$_mx cpuinfo_max=$_abs limited=1"
+            _sl_first=0
+        fi
+        ci=$(( ci + 1 ))
+    done
+    [ "$_sl_first" = 1 ] && echo "(none)"
+    echo "active thermal cooling:"
+    _first=1
+    for _c in "$SYS"/class/thermal/cooling_device*; do
+        [ -d "$_c" ] || continue
+        _ty=""; _cur=""; _mx=""
+        IFS= read -r _ty < "$_c/type" 2>/dev/null || _ty=unknown
+        IFS= read -r _cur < "$_c/cur_state" 2>/dev/null || _cur=?
+        IFS= read -r _mx < "$_c/max_state" 2>/dev/null || _mx=?
+        case "$_ty" in
+            *cpu*|*cluster*|*pause*|*hotplug*)
+                if [ "$_cur" != "0" ] && [ -n "$_cur" ] && [ "$_cur" != "?" ]; then
+                    echo "cooling=$(basename "$_c") type=$_ty cur=$_cur max=$_mx"
+                    _first=0
+                fi
+                ;;
+        esac
+    done
+    [ "$_first" = 1 ] && echo "(none)"
+    echo "thermal dump:"
+    if [ -r /data/vendor/thermal/thermal.dump ]; then
+        tail -n 30 /data/vendor/thermal/thermal.dump 2>/dev/null
+    else
+        echo "(none)"
+    fi
+    echo "thermal config paths:"
+    for _p in /data/vendor/thermal /data/vendor/thermal/config /vendor/etc /odm/etc; do
+        [ -e "$_p" ] && echo "$_p"
+    done
+    _d_now=0
+    read_pid "$PIDFILE"
+    pid_alive "$OUT_PID" "thermal_daemon.sh" && _d_now=1
+    _w_now=0
+    read_pid "$WDPID"
+    pid_alive "$OUT_PID" "thermal_watchdog.sh" && _w_now=1
+    echo "summary: daemon=$_d_now watchdog=$_w_now daemon_exit=$DAEMON_EXIT_REASON preflight_safe=$PREFLIGHT_SAFE preflight_reason=$PREFLIGHT_REASON manual_enabled=$([ -e "$MANUAL_FILE" ] && echo 1 || echo 0) external_thermal=$PROC_EXTERNAL cpu_limit_detected=$CUR_OVER_REQUEST"
+    echo "su_followup_candidates:"
+    echo "  name=modules_command cat /proc/modules | grep -Ei \"thermal|cpufreq|perfservice|msm_performance|mi_thermal|mi_schedule|migt|walt|metis\""
+    echo "  name=processes_command ps -A -o PID,PPID,NAME,ARGS | grep -Ei \"thermal|mi_thermald|perfservice|joyose|msm_performance|mi_schedule|migt\""
+    echo "  name=module_parameters_command for m in mi_thermal_interface migt msm_performance mi_schedule; do echo \$m; ls /sys/module/\$m/parameters; cat /sys/module/\$m/parameters/*; done"
+    echo "  name=thermal_dump_command tail -n 30 /data/vendor/thermal/thermal.dump"
+    echo "  name=thermal_config_command ls -la /data/vendor/thermal/config /data/vendor/thermal 2>/dev/null"
+    echo "  name=policy_command for p in /sys/devices/system/cpu/cpufreq/policy*; do echo \$p; cat \$p/scaling_governor \$p/scaling_cur_freq \$p/scaling_max_freq \$p/scaling_min_freq \$p/cpuinfo_max_freq; done"
 }
 
 read_runtime_attrs
@@ -1147,6 +1271,7 @@ components)
 
 diagnostics)
     echo "=== diagnostic single report v$VER ==="
+    collect_xiaomi_compat_diag
     if [ -s "$PREFLIGHT_PATH" ]; then
         echo "### preflight ###"
         head -c 4000 "$PREFLIGHT_PATH" 2>/dev/null

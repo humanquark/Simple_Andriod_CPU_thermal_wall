@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 用户态 CPU 温控墙 daemon v0.5.0-pre5
+# 用户态 CPU 温控墙 daemon v0.5.0-pre6
 #
 # 设计要点：
 # - 不再写死 cpu0/cpu6。按内核实际 cpufreq policy 发现 1..4 个集群，
@@ -578,7 +578,7 @@ tw_load_ceilings "$CEIL_FILE"
 tw_scan_cpu_zones
 write_zone_cache
 
-log_now "daemon started (v0.5.0-pre5) pid=$$ sys=$SYS clusters=$CL_COUNT sensors=$(printf '%s' "$CPU_ZONES" | wc -w) kind=$CPU_ZONE_KIND interval_ms=$INTERVAL_MS strength=$STRENGTH time_ms=$TIME_MS"
+log_now "daemon started (v0.5.0-pre6) pid=$$ sys=$SYS clusters=$CL_COUNT sensors=$(printf '%s' "$CPU_ZONES" | wc -w) kind=$CPU_ZONE_KIND interval_ms=$INTERVAL_MS strength=$STRENGTH time_ms=$TIME_MS"
 rm -f "$DAEMON_EXIT_FILE" 2>/dev/null
 
 uptime_ms
