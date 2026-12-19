@@ -23,6 +23,8 @@ vendor 文件。
 - 烤机曲线图包含温度、主频、模块墙、内核降频 trip，并显示当前参数预测。
 - 开机预检未知 CPU 温区、活跃的外部温控执行器或已有系统限频时，不自动写入
   频率；`wall_off` 保持关闭，用户需在 WebUI 点击顶部状态徽章手动确认启用。
+- `cpu_therm` 等厂商加权/虚拟温区会优先作为 vendor 回退，不会和明确的
+  `cpu-*` 物理温区混用；有物理 CPU 温区时不会被它阻断。
 - 内置烤机自检、看门狗、亮/暗主题、诊断数据和组件信息。
 
 ## 控制
@@ -121,11 +123,12 @@ vendor 文件。
 
 小米、红米、POCO 的 HyperOS/MIUI 设备在识别到未知温区、活跃的 `mi_thermald`/
 `thermal-engine` 控制或系统限频时，会落入“手动启用”安全模式；这不是自动解锁
-或绕过系统温控。确认诊断后再手动打开。
+或绕过系统温控。确认诊断后再手动打开。SM7475（如 Redmi Note 12 Turbo）的
+`cpu_therm` 虚拟温区会在存在明确 `cpu-*` 物理温区时自动排除。
 
 `thermal_lib.sh` 会按 `cpufreq/policy*` 发现集群，按 `cpu-*`、`cpu_*`、`cpuN*`、
 `mtktscpu*` 等发现 CPU 温区；没有 CPU 专区时会尝试 `cpuss/soc/apc` 回退，并在
-诊断中标记 `sensor_kind=fallback`。0.5.0-pre3 的开机预检只自动启用已确认的
+诊断中标记 `sensor_kind=fallback`。0.5.0-pre4 的开机预检只自动启用已确认的
 标准 CPU 温区命名；未知虚拟/厂商命名会先保持墙关闭并提示查看诊断。WebUI、烤机、
 卸载都按发现的集群工作。
 

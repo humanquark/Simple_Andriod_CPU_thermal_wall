@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 用户态 CPU 温控墙 ctl v0.5.0-pre3 — WebUI 调用的查询/设置脚本
+# 用户态 CPU 温控墙 ctl v0.5.0-pre4 — WebUI 调用的查询/设置脚本
 # 用法:
 #   status | set <wall> | set-algo <pid|legacy> | set-boost <on|off>
 #   set-interval <ms> | set-pid <target|kp|ki|kd|floor|strength|time> <value>
@@ -90,11 +90,19 @@ PROP_BRAND="unknown"
 PROP_MODEL="unknown"
 PROP_SOC="unknown"
 PROP_INCREMENTAL="unknown"
+PROP_BOOT_FINGERPRINT="unknown"
+PROP_BUILD_FINGERPRINT="unknown"
+PROP_BOOT_HARDWARE="unknown"
+PROP_BOOT_SKU="unknown"
+PROP_VENDOR_INCREMENTAL="unknown"
 KERNEL_VER="unknown"
 KERNEL_CMD="unknown"
 PREFLIGHT_SAFE=0
 PREFLIGHT_REASON="missing"
+PREFLIGHT_DETAIL=""
+PREFLIGHT_TYPE="unknown"
 PREFLIGHT_CURRENT_REASON="missing"
+PREFLIGHT_CURRENT_DETAIL=""
 PREFLIGHT_INPUT="missing"
 LAST_PREFLIGHT=""
 WATCHDOG_LOOP=0
@@ -246,6 +254,9 @@ device_info() {
     DEV_MODEL="unknown"
     DEV_VENDOR="unknown"
     DEV_BRAND="unknown"
+    DEV_MANUFACTURER="unknown"
+    DEV_PRODUCT_MODEL="unknown"
+    DEV_BOOT_HASH="unknown"
     if [ -f "$DEVICE_INFO" ]; then
         while IFS='=' read -r k v; do
             case "$k" in
@@ -253,6 +264,9 @@ device_info() {
                 MODEL) sanitize "$v"; DEV_MODEL=$OUT_STR ;;
                 VENDOR) sanitize "$v"; DEV_VENDOR=$OUT_STR ;;
                 BRAND) sanitize "$v"; DEV_BRAND=$OUT_STR ;;
+                MANUFACTURER) sanitize "$v"; DEV_MANUFACTURER=$OUT_STR ;;
+                PRODUCT_MODEL) sanitize "$v"; DEV_PRODUCT_MODEL=$OUT_STR ;;
+                BOOT_HASH) sanitize "$v"; DEV_BOOT_HASH=$OUT_STR ;;
             esac
         done < "$DEVICE_INFO"
     fi
@@ -265,12 +279,22 @@ read_runtime_attrs() {
     PROP_MODEL="unknown"
     PROP_SOC="unknown"
     PROP_INCREMENTAL="unknown"
+    PROP_BOOT_FINGERPRINT="unknown"
+    PROP_BUILD_FINGERPRINT="unknown"
+    PROP_BOOT_HARDWARE="unknown"
+    PROP_BOOT_SKU="unknown"
+    PROP_VENDOR_INCREMENTAL="unknown"
     if command -v getprop >/dev/null 2>&1; then
         sanitize "$(getprop ro.product.manufacturer 2>/dev/null)"; PROP_MANUFACTURER=$OUT_STR
         sanitize "$(getprop ro.product.brand 2>/dev/null)"; PROP_BRAND=$OUT_STR
         sanitize "$(getprop ro.product.model 2>/dev/null)"; PROP_MODEL=$OUT_STR
         sanitize "$(getprop ro.soc.model 2>/dev/null)"; PROP_SOC=$OUT_STR
         sanitize "$(getprop ro.build.version.incremental 2>/dev/null)"; PROP_INCREMENTAL=$OUT_STR
+        sanitize "$(getprop ro.boot.fingerprint 2>/dev/null)"; PROP_BOOT_FINGERPRINT=$OUT_STR
+        sanitize "$(getprop ro.build.fingerprint 2>/dev/null)"; PROP_BUILD_FINGERPRINT=$OUT_STR
+        sanitize "$(getprop ro.boot.hardware 2>/dev/null)"; PROP_BOOT_HARDWARE=$OUT_STR
+        sanitize "$(getprop ro.boot.sku 2>/dev/null)"; PROP_BOOT_SKU=$OUT_STR
+        sanitize "$(getprop ro.vendor.build.version.incremental 2>/dev/null)"; PROP_VENDOR_INCREMENTAL=$OUT_STR
     fi
     KERNEL_VER="unknown"
     if [ -r /proc/version ]; then
@@ -287,7 +311,7 @@ read_runtime_attrs() {
 }
 
 run_preflight_now() {
-    local out="" safe=0 reason="missing"
+    local out="" safe=0 reason="missing" detail=""
     if [ -f "$PREFLIGHT_SCRIPT" ]; then
         out=$(sh "$PREFLIGHT_SCRIPT" 2>/dev/null)
     fi
@@ -298,24 +322,38 @@ run_preflight_now() {
     case "$out" in
         *'"reason":"'*) reason=${out#*\"reason\":\"}; reason=${reason%%\"*} ;;
     esac
+    case "$out" in
+        *'"reason_detail":"'*) detail=${out#*\"reason_detail\":\"}; detail=${detail%%\"*} ;;
+    esac
+    case "$out" in
+        *'"unknown_zone_names":"'*) detail=${out#*\"unknown_zone_names\":\"}; detail=${detail%%\"*} ;;
+    esac
     [ -n "$reason" ] || reason="unknown"
     PREFLIGHT_SAFE=$safe
     PREFLIGHT_CURRENT_REASON=$reason
+    PREFLIGHT_CURRENT_DETAIL=$detail
+    PREFLIGHT_DETAIL=$detail
     if [ -n "$out" ] && printf '%s\n' "$out" > "$PREFLIGHT_FILE.tmp" 2>/dev/null; then
         mv -f "$PREFLIGHT_FILE.tmp" "$PREFLIGHT_FILE" 2>/dev/null
     fi
 }
 
 read_preflight() {
-    local _p=""
+    local _p="" _detail=""
     PREFLIGHT_SAFE=0
     PREFLIGHT_REASON="unknown"
+    PREFLIGHT_DETAIL=""
     LAST_PREFLIGHT=$(date +%s 2>/dev/null)
     case "$LAST_PREFLIGHT" in ''|*[!0-9]*) LAST_PREFLIGHT=0 ;; esac
     if [ -s "$PREFLIGHT_STATE_FILE" ]; then
         IFS= read -r _p < "$PREFLIGHT_STATE_FILE" 2>/dev/null
         case "$_p" in *'"safe":1'*) PREFLIGHT_SAFE=1 ;; *) PREFLIGHT_SAFE=0 ;; esac
         case "$_p" in *'"reason":"'*) PREFLIGHT_REASON=${_p#*\"reason\":\"}; PREFLIGHT_REASON=${PREFLIGHT_REASON%%\"*} ;; esac
+        case "$_p" in *'"reason_detail":"'*) _detail=${_p#*\"reason_detail\":\"}; _detail=${_detail%%\"*} ;; esac
+        if [ -z "$_detail" ]; then
+            case "$_p" in *'"unknown_zone_names":"'*) _detail=${_p#*\"unknown_zone_names\":\"}; _detail=${_detail%%\"*} ;; esac
+        fi
+        PREFLIGHT_DETAIL=$_detail
         LAST_PREFLIGHT=$(stat -c '%Y' "$PREFLIGHT_STATE_FILE" 2>/dev/null)
         case "$LAST_PREFLIGHT" in ''|*[!0-9]*) LAST_PREFLIGHT=0 ;; esac
         [ -n "$PREFLIGHT_REASON" ] || PREFLIGHT_REASON="unknown"
@@ -333,12 +371,12 @@ scan_external_thermal() {
     COMP_PROC_NAMES=""
     COMP_PROC_STATE=""
     if command -v ps >/dev/null 2>&1; then
-        ps -A -o PID,ARGS 2>/dev/null | grep -E 'thermal-engine|thermal-service|mi_thermald|thermal_hal|mi_thermal' > "$DIR/.proc_thermal.tmp" 2>/dev/null
+        ps -A -o PID,ARGS 2>/dev/null | grep -E 'thermal-engine|thermal-service|mi_thermald|thermal_hal|mi_thermal' | grep -Ev 'grep|thermal_ctl\\.sh|thermal_preflight\\.sh' > "$DIR/.proc_thermal.tmp" 2>/dev/null
         if [ -s "$DIR/.proc_thermal.tmp" ]; then
             PROC_EXTERNAL=1
             COMP_PROC_STATE=$(awk '{print $1}' "$DIR/.proc_thermal.tmp" 2>/dev/null | tr '\n' ',' | sed 's/,$//')
         fi
-        ps -A -o PID,ARGS 2>/dev/null | grep -E 'thermal-engine|thermal-service|mi_thermald|thermal_hal|mi_thermal|perfservice|msm_performance|joyose' > "$DIR/.proc_all.tmp" 2>/dev/null
+        ps -A -o PID,ARGS 2>/dev/null | grep -E 'thermal-engine|thermal-service|mi_thermald|thermal_hal|mi_thermal|perfservice|msm_performance|joyose' | grep -Ev 'grep|thermal_ctl\\.sh|thermal_preflight\\.sh' > "$DIR/.proc_all.tmp" 2>/dev/null
         if [ -s "$DIR/.proc_all.tmp" ]; then
             PROC_NAMES=$(awk '{n=$2; sub(".*/", "", n); print n}' "$DIR/.proc_all.tmp" 2>/dev/null | sort -u | tr '\n' ' ')
             COMP_PROC_NAMES=$(awk '{print $1}' "$DIR/.proc_all.tmp" 2>/dev/null | tr '\n' ',' | sed 's/,$//')
@@ -596,8 +634,10 @@ status)
     [ -e "$MANUAL_FILE" ] && _manual=1
     _loop=0
     [ "$WATCHDOG_LOOP" = 1 ] && _loop=1
-    printf '{"ts":%s,"version":"%s","wall":%s,"wall_min":%s,"wall_max":%s,"release":%s,"interval":%s,"interval_ms":%s,"strength":%s,"time_ms":%s,"kp":%s,"ki":%s,"kd":%s,"floor":%s,"algo":"%s","margin":%s,"target":%s,"test_boost":%s,"test_wall":%s,"effective_wall":%s,"effective_target":%s,"boost":%s,"wall_off":%s,"manual_enabled":%s,"preflight":{"safe":%s,"reason":"%s","ts":%s},"startup_loop":%s,"external_thermal":%s,"cpu_limit_detected":%s,"daemon":%s,"watchdog":%s,"sensor":%s,"sensor_kind":"%s","cool":%s,"cpu_temp":%s,"kernel_trip_c":%s,"state":"%s","device":{"soc":"%s","model":"%s","vendor":"%s","brand":"%s"},"props":{"soc":"%s","manufacturer":"%s","brand":"%s","model":"%s","incremental":"%s"},"clusters":[%s],"zones":[%s]}\n' \
-        "$now" "$VER" "$WALL_C" "$MIN_WALL" "$MAX_WALL" "$RELEASE_C" "$INTERVAL" "$INTERVAL_MS" "$STRENGTH" "$TIME_MS" "$KP" "$KI" "$KD" "$FLOOR" "$ALGO" "$MARGIN_C" "$TARGET_C" "$TEST_BOOST" "$TEST_WALL" "$_eff_wall" "$_eff_target" "$BOOST" "$WALL_OFF" "$_manual" "$PREFLIGHT_SAFE" "$PREFLIGHT_REASON" "$LAST_PREFLIGHT" "$_loop" "$PROC_EXTERNAL" "$CUR_OVER_REQUEST" "$daemon" "$wd" "$_valid" "$CPU_ZONE_KIND" "$cool" "$tc" "$kernel_trip" "$state" "$DEV_SOC" "$DEV_MODEL" "$DEV_VENDOR" "$DEV_BRAND" "$PROP_SOC" "$PROP_MANUFACTURER" "$PROP_BRAND" "$PROP_MODEL" "$PROP_INCREMENTAL" "$cjson" "$zjson"
+    _state_out="$state"
+    if [ "$WALL_OFF" = 1 ] && [ "$_manual" = 0 ]; then _state_out="manual"; fi
+    printf '{"ts":%s,"version":"%s","wall":%s,"wall_min":%s,"wall_max":%s,"release":%s,"interval":%s,"interval_ms":%s,"strength":%s,"time_ms":%s,"kp":%s,"ki":%s,"kd":%s,"floor":%s,"algo":"%s","margin":%s,"target":%s,"test_boost":%s,"test_wall":%s,"effective_wall":%s,"effective_target":%s,"boost":%s,"wall_off":%s,"manual_enabled":%s,"preflight":{"safe":%s,"reason":"%s","detail":"%s","ts":%s},"startup_loop":%s,"external_thermal":%s,"cpu_limit_detected":%s,"daemon":%s,"watchdog":%s,"sensor":%s,"sensor_kind":"%s","cool":%s,"cpu_temp":%s,"kernel_trip_c":%s,"state":"%s","device":{"soc":"%s","model":"%s","vendor":"%s","brand":"%s"},"props":{"soc":"%s","manufacturer":"%s","brand":"%s","model":"%s","incremental":"%s"},"clusters":[%s],"zones":[%s]}\n' \
+        "$now" "$VER" "$WALL_C" "$MIN_WALL" "$MAX_WALL" "$RELEASE_C" "$INTERVAL" "$INTERVAL_MS" "$STRENGTH" "$TIME_MS" "$KP" "$KI" "$KD" "$FLOOR" "$ALGO" "$MARGIN_C" "$TARGET_C" "$TEST_BOOST" "$TEST_WALL" "$_eff_wall" "$_eff_target" "$BOOST" "$WALL_OFF" "$_manual" "$PREFLIGHT_SAFE" "$PREFLIGHT_REASON" "$PREFLIGHT_DETAIL" "$LAST_PREFLIGHT" "$_loop" "$PROC_EXTERNAL" "$CUR_OVER_REQUEST" "$daemon" "$wd" "$_valid" "$CPU_ZONE_KIND" "$cool" "$tc" "$kernel_trip" "$_state_out" "$DEV_SOC" "$DEV_MODEL" "$DEV_VENDOR" "$DEV_BRAND" "$PROP_SOC" "$PROP_MANUFACTURER" "$PROP_BRAND" "$PROP_MODEL" "$PROP_INCREMENTAL" "$cjson" "$zjson"
     ;;
 
 set)
@@ -897,10 +937,12 @@ components)
     echo "manual_enabled=$([ -e "$MANUAL_FILE" ] && echo 1 || echo 0) preflight_safe=$PREFLIGHT_SAFE preflight_reason=$PREFLIGHT_REASON startup_loop=$WATCHDOG_LOOP external_thermal=$PROC_EXTERNAL cpu_limit_detected=$CUR_OVER_REQUEST"
     echo "device=$DEV_SOC model=$DEV_MODEL vendor=$DEV_VENDOR brand=$DEV_BRAND clusters=$CL_COUNT zone_kind=$CPU_ZONE_KIND"
     echo "props: soc=$PROP_SOC manufacturer=$PROP_MANUFACTURER brand=$PROP_BRAND model=$PROP_MODEL incremental=$PROP_INCREMENTAL"
+    echo "boot props: fingerprint=$PROP_BOOT_FINGERPRINT build_fingerprint=$PROP_BUILD_FINGERPRINT hardware=$PROP_BOOT_HARDWARE sku=$PROP_BOOT_SKU vendor_incremental=$PROP_VENDOR_INCREMENTAL"
+    echo "device info attrs: manufacturer=$DEV_MANUFACTURER product_model=$DEV_PRODUCT_MODEL boot_hash=$DEV_BOOT_HASH"
     echo "kernel: version=$KERNEL_VER cmdline=$KERNEL_CMD"
     echo "preflight.json:"
     if [ -s "$PREFLIGHT_PATH" ]; then
-        head -c 1200 "$PREFLIGHT_PATH" 2>/dev/null
+        head -c 4000 "$PREFLIGHT_PATH" 2>/dev/null
         echo
     else
         echo "(none)"
@@ -1100,7 +1142,7 @@ diagnostics)
     echo "=== diagnostic single report v$VER ==="
     if [ -s "$PREFLIGHT_PATH" ]; then
         echo "### preflight ###"
-        head -c 1200 "$PREFLIGHT_PATH" 2>/dev/null
+        head -c 4000 "$PREFLIGHT_PATH" 2>/dev/null
         echo
     fi
     echo "### status ###"
@@ -1113,7 +1155,7 @@ diagnostics)
     if [ "$PREFLIGHT_SAFE" = 0 ]; then
         _pr="$PREFLIGHT_CURRENT_REASON"
         [ -z "$_pr" ] && _pr=$PREFLIGHT_REASON
-        echo "preflight safe=0 reason=$_pr; inspect preflight.json zones/clusters/cooling and fix discovery before auto-enable."
+        echo "preflight safe=0 reason=$_pr detail=${PREFLIGHT_CURRENT_DETAIL:-see preflight.json}; inspect preflight.json zones/clusters/cooling and fix discovery before auto-enable."
     fi
     if [ -e "$MANUAL_FILE" ]; then echo "manual_enabled=1 marker present; user confirmed safety mode."; fi
     if [ "$WATCHDOG_LOOP" = 1 ]; then echo "startup_loop=1 marker present; keep module wall_off and review daemon_recent.log/daemon.log before restart."; fi

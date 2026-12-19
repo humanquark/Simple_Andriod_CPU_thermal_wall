@@ -1962,7 +1962,7 @@
     targetC = Number(d.target);
     if (!isFinite(targetC)) targetC = Number(d.wall) || 95;
     wallOff = (Number(d.wall_off) === 1);
-    manualNeeded = wallOff && Number(d.manual_enabled) !== 1;
+    manualNeeded = (d.state === 'manual') || (wallOff && Number(d.manual_enabled) !== 1);
     preflightSafe = !d.preflight || Number(d.preflight.safe) !== 0;
     preflightReason = (d.preflight && d.preflight.reason) ? String(d.preflight.reason) : 'unknown';
     startupLoop = Number(d.startup_loop) === 1;
@@ -1999,6 +1999,7 @@
       if (manualNeeded) {
         $('manualNoteText').textContent = '开机只读预检发现未预料的温控逻辑或外部频率限制：为安全起见，本模块尚未启用温度墙。请先展开并复制“诊断数据（复制给开发者）”，确认后再手动启用。';
         $('manualNoteReason').textContent = '预检原因：' + preflightReason +
+          (d.preflight && d.preflight.detail ? ' · ' + String(d.preflight.detail) : '') +
           (startupLoop ? ' · 检测到守护启动循环保护' : '') +
           (Number(d.external_thermal) === 1 ? ' · 发现外部温控进程' : '') +
           (Number(d.cpu_limit_detected) === 1 ? ' · 检测到已有系统限频' : '');

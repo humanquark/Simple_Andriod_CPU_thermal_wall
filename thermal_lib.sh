@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# thermal_lib.sh v0.5.0-pre3 — daemon / ctl / self-test 共用的硬件发现代码
+# thermal_lib.sh v0.5.0-pre4 — daemon / ctl / self-test 共用的硬件发现代码
 #
 # 目标：不再写死 cpu0/cpu6 与两簇。按内核实际暴露的 cpufreq policy 发现
 # 1..4 个 CPU 集群（欧加真常见 2/3/4 簇），按实际 thermal_zone 类型发现
@@ -284,7 +284,7 @@ tw_write_default_ceilings() {
 
 # 发现 CPU 温度区。存完整 temp 路径到 CPU_ZONES，并设置 CPU_ZONE_KIND。
 tw_scan_cpu_zones() {
-    local _z _ty _list=""
+    local _z _ty _list="" _phys_list="" _vendor_list=""
     for _z in "$SYS"/class/thermal/thermal_zone*; do
         [ -d "$_z" ] || continue
         _ty=""
@@ -294,11 +294,38 @@ tw_scan_cpu_zones() {
             cpuss*|gpu*|GPU*|*gpu*|*volt*|*pmic*|*battery*|*vbat*|*charg*|*usb*|*wifi*|*modem*)
                 continue
                 ;;
-            cpu-*|cpu_*|cpu[0-9]*|cpu|CPU|cpu_therm*|mtktscpu*|*cpu*)
-                _list="$_list $_z/temp"
+            cpu_therm*|cpu-therm*)
+                _vendor_list="$_vendor_list $_z/temp"
+                ;;
+            cpu-*|cpu_*|cpu[0-9]*|cpu|CPU)
+                # 带数字的 cpu 温区视作物理/簇温区；cpu_therm、虚拟温区
+                # 单独收集，用于没有明确物理温区时的兼容回退/诊断。
+                _phys_list="$_phys_list $_z/temp"
+                ;;
+            mtktscpu*|*cpu*)
+                # 小米/红米常见 cpu_therm 是虚拟/厂商加权温区；在没有明确
+                # 物理 CPU 温区时才允许作为 vendor 回退。
+                case "$_ty" in
+                    *cpu_therm*|*cpu-therm*|*cpu_therm_*|*cpu-therm-*)
+                        _vendor_list="$_vendor_list $_z/temp"
+                        ;;
+                    *virtual*|*vts*|*therm*)
+                        _vendor_list="$_vendor_list $_z/temp"
+                        ;;
+                    *)
+                        _list="$_list $_z/temp"
+                        ;;
+                esac
                 ;;
         esac
     done
+    if [ -n "$_phys_list" ]; then
+        _list=$_phys_list
+        CPU_ZONE_KIND="cpu"
+    elif [ -n "$_vendor_list" ]; then
+        _list="$_vendor_list"
+        CPU_ZONE_KIND="vendor"
+    fi
     if [ -z "$_list" ]; then
         # 部分 MTK/欧加老机型只暴露 SoC 级传感器；没有 CPU 专用区时回退，
         # 并由 UI 显式标出 sensor_kind=fallback，避免把 SoC 温度误认为结温。
@@ -312,7 +339,7 @@ tw_scan_cpu_zones() {
         done
         if [ -n "$_list" ]; then CPU_ZONE_KIND="fallback"; else CPU_ZONE_KIND="none"; fi
     else
-        CPU_ZONE_KIND="cpu"
+        [ -n "$CPU_ZONE_KIND" ] || CPU_ZONE_KIND="cpu"
     fi
     CPU_ZONES=$_list
 }

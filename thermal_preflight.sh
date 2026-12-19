@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# thermal_preflight.sh v0.5.0-pre3 — 保守硬件预检与诊断快照
+# thermal_preflight.sh v0.5.0-pre4 — 保守硬件预检与诊断快照
 # 只读 sysfs；不写任何 scaling/policy/cooling/thermal 节点。
 
 PATH=/system/bin:/system/xbin:/vendor/bin:/odm/bin:$PATH
@@ -16,6 +16,7 @@ SYS=${TW_SYS:-/sys}
 
 SAFE=1
 REASON="ok"
+REASON_DETAIL=""
 WARN=""
 clusters=""
 cl=0
@@ -23,6 +24,9 @@ zones=""
 zl=0
 cool=""
 unknown=""
+unknown_zone_count=0
+unknown_zone_names=""
+unknown_cooling_names=""
 
 tw_discover_clusters
 tw_validate_clusters
@@ -81,13 +85,16 @@ for c in "$SYS"/class/thermal/cooling_device*; do
     cool="$cool{\"type\":\"$ty\",\"cur\":$cur,\"max\":$mx}"
     case "$ty" in
         cpufreq-cpu*|cpu-cluster*|thermal-pause*|*hotplug*)
-            [ "$cur" -gt 0 ] && unknown=1
+            if [ "$cur" -gt 0 ]; then
+                unknown=1
+                unknown_cooling_names="${unknown_cooling_names}${unknown_cooling_names:+,}$ty"
+            fi
             ;;
     esac
 done
 
 [ "$cl" -lt 1 ] && { SAFE=0; REASON="no_cluster"; }
-[ "$cl" -gt 4 ] && { SAFE=0; REASON="too_many_clusters"; }
+[ "$cl" -gt 4 ] && { SAFE=0; REASON="too_many_clusters"; REASON_DETAIL="clusters=$cl"; }
 [ "$cl" -gt 0 ] && [ "$cl" -le 4 ] && {
     maxv=0; minv=999999999
     i=0
@@ -111,29 +118,27 @@ elif [ "$CPU_ZONE_KIND" != "cpu" ]; then
     SAFE=0
     REASON="unknown_zone_kind"
 fi
-if [ "$SAFE" = 1 ]; then
-    for zf in $CPU_ZONES; do
-        zd=${zf%/temp}
-        ty=""
-        IFS= read -r ty < "$zd/type" 2>/dev/null
-        case "$ty" in
-            # 精确放行已知的物理 CPU 温区命名；cpu_therm 等通用 naming
-            # 先归入未知，避免忽略小米虚拟/厂商温区差异。
-            cpu-[0-9]*-[0-9]*|cpu-[0-9]*-[0-9]*-[0-9]*|cpu[0-9]*|cpu) ;;
-            cpu_therm*|cpu-therm*|*therm*)
-                SAFE=0
-                REASON="unexpected_zone_naming"
-                ;;
-            *)
-                SAFE=0
-                REASON="unexpected_zone_naming"
-                ;;
-        esac
-    done
+for zf in $CPU_ZONES; do
+    zd=${zf%/temp}
+    ty=""
+    IFS= read -r ty < "$zd/type" 2>/dev/null
+    case "$ty" in
+        # 已知的物理 CPU 温区命名。
+        cpu-[0-9]*-[0-9]*|cpu-[0-9]*-[0-9]*-[0-9]*|cpu[0-9]*|cpu) ;;
+        *)
+            unknown_zone_count=$(( unknown_zone_count + 1 ))
+            unknown_zone_names="${unknown_zone_names}${unknown_zone_names:+,}$ty"
+            ;;
+    esac
+done
+if [ "$unknown_zone_count" -gt 0 ]; then
+    SAFE=0
+    REASON="unexpected_zone_naming"
 fi
 if [ "$SAFE" = 1 ] && [ "$unknown" = 1 ]; then
     SAFE=0
     REASON="active_unknown_thermal_limiter"
+    REASON_DETAIL="active_cpu_cooling=$unknown_cooling_names"
 fi
 if [ "$SAFE" = 1 ]; then
     # 已经有活跃的 CPU 限频时不在开机自动启用，交给用户手动判断。
@@ -155,11 +160,12 @@ if [ "$SAFE" = 1 ]; then
            [ "$_cur" -ge $(( _mx * 98 / 100 )) ]; then
             SAFE=0
             REASON="existing_thermal_or_frequency_limit"
+            REASON_DETAIL="cluster=$i cur=$_cur max=$_mx abs_max=$_abs"
         fi
         i=$(( i + 1 ))
     done
 fi
 [ "$SAFE" = 1 ] || [ -n "$WARN" ] || WARN="manual_enable_required"
 
-printf '{"version":"0.5.0-pre3","ts":%s,"safe":%s,"reason":"%s","cluster_count":%s,"zone_count":%s,"zone_kind":"%s","active_unknown_limiter":%s,"clusters":[%s],"zones":[%s],"cooling":[%s]}\n' \
-    "$(date +%s 2>/dev/null || echo 0)" "$SAFE" "$REASON" "$cl" "$(printf '%s' "$CPU_ZONES" | wc -w)" "${CPU_ZONE_KIND:-none}" "${unknown:-0}" "$clusters" "$zones" "$cool"
+printf '{"version":"0.5.0-pre4","ts":%s,"safe":%s,"reason":"%s","reason_detail":"%s","cluster_count":%s,"zone_count":%s,"zone_kind":"%s","active_unknown_limiter":%s,"unknown_zone_count":%s,"unknown_zone_names":"%s","active_cpu_cooling":"%s","clusters":[%s],"zones":[%s],"cooling":[%s]}\n' \
+    "$(date +%s 2>/dev/null || echo 0)" "$SAFE" "$REASON" "$REASON_DETAIL" "$cl" "$(printf '%s' "$CPU_ZONES" | wc -w)" "${CPU_ZONE_KIND:-none}" "${unknown:-0}" "$unknown_zone_count" "$unknown_zone_names" "${unknown_cooling_names:-}" "$clusters" "$zones" "$cool"
