@@ -261,7 +261,7 @@
     background:var(--primary-container);border:1px solid var(--ghost-border);
   }
   .card.temp-custom .temp-custom-tag{display:block}
-  .reset-temps{display:none}
+  .reset-temps{display:inline-flex;visibility:hidden}
   .reset-temps.show{display:inline-flex}
   .pid-details summary{display:none}
   .pid-details.disabled,.wall-details.disabled{opacity:.5;pointer-events:none}
@@ -275,6 +275,7 @@
   }
   .switch input:checked + .track{background:var(--error)}
   .switch input:checked + .track:before{transform:translateX(20px)}
+  .switch input:disabled + .track:before{opacity:.7}
   .switch input:focus-visible + .track{outline:2px solid var(--primary);outline-offset:2px}
   .test-live{display:none;margin-top:14px}
   .test-live.show{display:block}
@@ -327,6 +328,8 @@
   .adv-note{font-size:10.5px;line-height:1.55;color:var(--outline);margin-top:5px}
   details.pid-details > summary .sub{font-weight:400;font-size:11px;color:var(--outline);margin-left:6px}
   .seg-btn:disabled,.switch input:disabled{cursor:default;opacity:.55}
+  .switch input:disabled + .track{opacity:.45}
+  .switch input:disabled{cursor:default}
   .icon-btn{
     width:40px;height:40px;flex:0 0 auto;
     display:flex;align-items:center;justify-content:center;
@@ -386,6 +389,9 @@
     box-shadow:0 4px 14px var(--btn-shadow);
   }
   .btn:active{transform:scale(.985);box-shadow:0 2px 8px var(--btn-shadow)}
+  .btn:disabled,.btn-ghost:disabled{
+    opacity:.42;cursor:not-allowed;box-shadow:none;transform:none;
+  }
   /* details */
   details.glass{padding:0}
   details.glass > summary{
@@ -895,6 +901,7 @@
   var lastData = null;
   var fails = 0;
   var applying = false;
+  var lastAppliedWall = null;
   var algo = 'pid';
   var DEFAULT_MARGIN = 6;
   var DEFAULT_KNEE_MARGIN = 6;
@@ -1038,7 +1045,7 @@
     var tag = $('tempCustomTag');
     if (tag) tag.classList.toggle('show', custom);
     var reset = $('resetTemps');
-    if (reset) reset.classList.toggle('show', custom);
+    if (reset) reset.style.visibility = custom ? 'visible' : 'hidden';
   }
   function syncPidUi(){
     if (!targetSlider) return;
@@ -1116,14 +1123,15 @@
     savePidUi();
     if (lastData) updateSliderUi(lastData.wall, lastData.release);
     drawTestChart();
+    refreshButtonStates();
     if (okMsg) toast(okMsg);
     setTimeout(refresh, 250);
   }
   function applyPid(key, v, label){
     if (pidBusy) return;
-    pidBusy = true;
+    pidBusy = true; refreshButtonStates();
     ctl('set-pid ' + key + ' ' + Math.round(Number(v)), 8000).then(function(out){
-      pidBusy = false;
+      pidBusy = false; refreshButtonStates();
       var r = null;
       try { r = JSON.parse(String(out).trim()); } catch(e) {}
       if (r && r.ok) {
@@ -1134,7 +1142,7 @@
         refresh();
       }
     }, function(err){
-      pidBusy = false;
+      pidBusy = false; refreshButtonStates();
       restorePidUi();
       toast('设置失败: ' + (err && err.message ? err.message : '命令错误'));
       refresh();
@@ -1142,9 +1150,9 @@
   }
   function applyPidReset(){
     if (pidBusy) return;
-    pidBusy = true;
+    pidBusy = true; refreshButtonStates();
     ctl('reset-pid', 8000).then(function(out){
-      pidBusy = false;
+      pidBusy = false; refreshButtonStates();
       var r = null;
       try { r = JSON.parse(String(out).trim()); } catch(e) {}
       if (r && r.ok) {
@@ -1155,7 +1163,7 @@
         refresh();
       }
     }, function(err){
-      pidBusy = false;
+      pidBusy = false; refreshButtonStates();
       restorePidUi();
       toast('恢复失败: ' + (err && err.message ? err.message : '命令错误'));
       refresh();
@@ -1189,9 +1197,9 @@
     if (v < 50) v = 50;
     if (v > 2000) v = 2000;
     if (intervalBusy) return;
-    intervalBusy = true;
+    intervalBusy = true; refreshButtonStates();
     ctl('set-interval ' + v, 8000).then(function(out){
-      intervalBusy = false;
+      intervalBusy = false; refreshButtonStates();
       var r = null;
       try { r = JSON.parse(String(out).trim()); } catch(e) {}
       if (r && r.ok) {
@@ -1207,7 +1215,7 @@
         refresh();
       }
     }, function(err){
-      intervalBusy = false;
+      intervalBusy = false; refreshButtonStates();
       intervalInput.value = String(savedInterval);
       updateIntervalUi(savedInterval, true);
       toast('设置失败: ' + (err && err.message ? err.message : '命令错误'));
@@ -1219,13 +1227,15 @@
     dragging = true;
     interacting = true;
     updateSliderUi(slider.value);
+    refreshButtonStates();
     drawTestChart();
   });
   slider.addEventListener('pointerdown', function(){ interacting = true; });
   slider.addEventListener('touchstart', function(){ interacting = true; }, {passive:true});
   function endSliderTouch(){
     dragging = false;
-    setTimeout(function(){ interacting = false; }, 250);
+    refreshButtonStates();
+    setTimeout(function(){ interacting = false; refreshButtonStates(); }, 250);
   }
   slider.addEventListener('pointerup', endSliderTouch);
   slider.addEventListener('pointercancel', endSliderTouch);
@@ -1233,9 +1243,13 @@
   slider.addEventListener('touchcancel', endSliderTouch);
   slider.addEventListener('change', function(){
     endSliderTouch();
-    applyWall(Number(slider.value));
+    if (!testRunning && !busyGlobal()) applyWall(Number(slider.value));
   });
   $('applyBtn').addEventListener('click', function(){
+    if (lastAppliedWall !== null && Math.round(Number(slider.value)) === Math.round(Number(lastAppliedWall))) {
+      toast('温度墙未改变');
+      return;
+    }
     applyWall(Number(slider.value));
   });
 
@@ -1251,7 +1265,7 @@
   intervalSlider.addEventListener('touchcancel', endSliderTouch);
   intervalSlider.addEventListener('change', function(){
     endSliderTouch();
-    applyInterval(Number(intervalSlider.value));
+    if (!testRunning && !busyGlobal()) applyInterval(Number(intervalSlider.value));
   });
 
   intervalInput.addEventListener('focus', function(){
@@ -1265,7 +1279,7 @@
     updateIntervalUi(iv, false);
   });
   intervalInput.addEventListener('change', function(){
-    applyInterval(Number(intervalInput.value));
+    if (!testRunning && !busyGlobal()) applyInterval(Number(intervalInput.value));
   });
   intervalInput.addEventListener('blur', function(){
     intervalFocused = false;
@@ -1293,6 +1307,7 @@
     el.addEventListener('touchcancel', endSliderTouch);
     el.addEventListener('change', function(){
       endSliderTouch();
+      if (testRunning || busyGlobal()) { restorePidUi(); return; }
       var v = (key === 'target') ? targetC : ((key === 'knee') ? kneeC : clampNum(el.value, 0, 100000, 0));
       applyPid(key, v);
     });
@@ -1324,9 +1339,9 @@
   var resetTempsBtn = $('resetTemps');
   if (resetTempsBtn) resetTempsBtn.addEventListener('click', function(){
     if (pidBusy) return;
-    pidBusy = true;
+    pidBusy = true; refreshButtonStates();
     ctl('reset-temps', 8000).then(function(out){
-      pidBusy = false;
+      pidBusy = false; refreshButtonStates();
       var r = null;
       try { r = JSON.parse(String(out).trim()); } catch(e) {}
       if (r && r.ok) {
@@ -1337,7 +1352,7 @@
         refresh();
       }
     }, function(err){
-      pidBusy = false;
+      pidBusy = false; refreshButtonStates();
       restorePidUi();
       toast('恢复失败: ' + (err && err.message ? err.message : '命令错误'));
       refresh();
@@ -1346,20 +1361,24 @@
   var pidToggleBtn = $('pidToggle');
   if (pidToggleBtn) pidToggleBtn.addEventListener('click', function(){
     var pd = $('pidDetails');
-    if (!pd || algo === 'legacy') return;
+    if (!pd || algo === 'legacy' || testRunning) return;
     pd.open = !pd.open;
   });
 
   function applyWall(v){
-    if (applying) return;
-    applying = true;
+    if (testRunning || applying || wallBusy || !lastData) return;
+    if (lastAppliedWall !== null && Math.round(Number(v)) === Math.round(Number(lastAppliedWall))) return;
+    applying = true; refreshButtonStates();
     ctl('set ' + v, 8000).then(function(out){
-      applying = false;
+      applying = false; refreshButtonStates();
       var r = null;
       try { r = JSON.parse(String(out).trim()); } catch(e) {}
       if (r && r.ok) {
+        refreshButtonStates();
+        lastAppliedWall = Number(r.wall);
         toast('温度墙已设为 ' + r.wall + '℃');
         updateSliderUi(r.wall, r.release);
+        refreshButtonStates();
         drawTestChart();
         setTimeout(refresh, 300);
       } else {
@@ -1367,7 +1386,7 @@
         refresh();
       }
     }, function(err){
-      applying = false;
+      applying = false; refreshButtonStates();
       toast('设置失败: ' + (err && err.message ? err.message : '命令错误'));
       refresh();
     });
@@ -1375,22 +1394,27 @@
 
   var boostSwitch = $('boostSwitch');
   boostSwitch.addEventListener('change', function(){
-    if (boostBusy) return;
+    if (testRunning || wallOff || manualNeeded || boostBusy) {
+      boostSwitch.checked = boostOn;
+      if (testRunning) toast('烤机进行中，结束后再修改高性能模式');
+      return;
+    }
     if (wallOff) {
       boostSwitch.checked = false;
       toast('请先点顶部状态打开温控墙');
       return;
     }
     var want = boostSwitch.checked;
-    boostBusy = true;
+    boostBusy = true; refreshButtonStates();
     ctl('set-boost ' + (want ? 'on' : 'off'), 8000).then(function(out){
-      boostBusy = false;
+      boostBusy = false; refreshButtonStates();
       var r = null;
       try { r = JSON.parse(String(out).trim()); } catch(e) {}
       if (r && r.ok) {
         boostOn = (Number(r.boost !== undefined ? r.boost : r.unlock) === 1);
         boostSwitch.checked = boostOn;
         $('boostWarn').classList.toggle('show', boostOn);
+        refreshButtonStates();
         toast(boostOn ? '高性能模式已开启（温度墙继续生效）' : '已恢复常规频率上限');
         setTimeout(refresh, 300);
       } else {
@@ -1399,7 +1423,7 @@
         refresh();
       }
     }, function(err){
-      boostBusy = false;
+      boostBusy = false; refreshButtonStates();
       boostSwitch.checked = !want;
       toast('设置失败: ' + (err && err.message ? err.message : '命令错误'));
       refresh();
@@ -1408,16 +1432,21 @@
 
   var autoGovSwitch = $('autoGovSwitch');
   autoGovSwitch.addEventListener('change', function(){
-    if (autoGovBusy) return;
+    if (testRunning || autoGovBusy) {
+      autoGovSwitch.checked = autoGovOn;
+      if (testRunning) toast('烤机进行中，结束后再修改自动修复设置');
+      return;
+    }
     var want = autoGovSwitch.checked;
-    autoGovBusy = true;
+    autoGovBusy = true; refreshButtonStates();
     ctl('set-autogov ' + (want ? 'on' : 'off'), 8000).then(function(out){
-      autoGovBusy = false;
+      autoGovBusy = false; refreshButtonStates();
       var r = null;
       try { r = JSON.parse(String(out).trim()); } catch(e) {}
       if (r && r.ok) {
         autoGovOn = (Number(r.auto_gov) === 1);
         autoGovSwitch.checked = autoGovOn;
+        refreshButtonStates();
         toast(autoGovOn ? '已开启 powersave governor 自动修复' : '已关闭 powersave governor 自动修复');
         setTimeout(refresh, 250);
       } else {
@@ -1426,7 +1455,7 @@
         refresh();
       }
     }, function(err){
-      autoGovBusy = false;
+      autoGovBusy = false; refreshButtonStates();
       autoGovSwitch.checked = !want;
       toast('设置失败: ' + (err && err.message ? err.message : '命令错误'));
       refresh();
@@ -1443,15 +1472,14 @@
     } else if (!turnOn) {
       if (!window.confirm('关闭本模块的温控墙？关闭后本模块不再按温度限制 CPU 频率，系统自身 105℃ 温控仍会生效。\n\n之后点顶部“已关闭”即可重新打开。')) return;
     }
-    wallBusy = true;
-    stateBadge.disabled = true;
+    wallBusy = true; refreshButtonStates();
     ctl('set-wall ' + (turnOn ? 'on' : 'off'), 8000).then(function(out){
-      wallBusy = false;
-      stateBadge.disabled = false;
+      wallBusy = false; refreshButtonStates();
       var r = null;
       try { r = JSON.parse(String(out).trim()); } catch(e) {}
       if (r && r.ok) {
         wallOff = (Number(r.wall_off) === 1);
+        refreshButtonStates();
         toast(wallOff ? '本模块温控墙已关闭' : '本模块温控墙已打开');
         setTimeout(refresh, 250);
       } else {
@@ -1461,8 +1489,7 @@
         refresh();
       }
     }, function(err){
-      wallBusy = false;
-      stateBadge.disabled = false;
+      wallBusy = false; refreshButtonStates();
       toast('切换失败: ' + (err && err.message ? err.message : '命令错误'));
       refresh();
     });
@@ -1472,18 +1499,15 @@
   if (manualEnableBtn) manualEnableBtn.addEventListener('click', function(){
     if (wallBusy || !lastData) return;
     if (!window.confirm('已确认诊断并把单条诊断信息发给开发者？确认后将手动启用温控墙。')) return;
-    wallBusy = true;
-    stateBadge.disabled = true;
-    manualEnableBtn.disabled = true;
+    wallBusy = true; refreshButtonStates();
     ctl('set-wall on', 8000).then(function(out){
-      wallBusy = false;
-      stateBadge.disabled = false;
-      manualEnableBtn.disabled = false;
+      wallBusy = false; refreshButtonStates();
       var r = null;
       try { r = JSON.parse(String(out).trim()); } catch(e) {}
       if (r && r.ok) {
         wallOff = false;
         manualNeeded = false;
+        refreshButtonStates();
         toast('已手动启用本模块温控墙');
         setTimeout(refresh, 250);
       } else {
@@ -1491,9 +1515,7 @@
         refresh();
       }
     }, function(err){
-      wallBusy = false;
-      stateBadge.disabled = false;
-      manualEnableBtn.disabled = false;
+      wallBusy = false; refreshButtonStates();
       toast('启用失败: ' + (err && err.message ? err.message : '命令错误'));
       refresh();
     });
@@ -1502,14 +1524,13 @@
   var repairGovBtn = $('repairGovBtn');
   if (repairGovBtn) repairGovBtn.addEventListener('click', function(){
     if (govBusy) return;
-    govBusy = true;
-    repairGovBtn.disabled = true;
+    govBusy = true; refreshButtonStates();
     ctl('repair-governor', 8000).then(function(out){
-      govBusy = false;
-      repairGovBtn.disabled = false;
+      govBusy = false; refreshButtonStates();
       var r = null;
       try { r = JSON.parse(String(out).trim()); } catch(e) {}
       if (r && r.ok) {
+        refreshButtonStates();
         toast('已恢复 ' + r.changed + ' 个集群的 governor：' + (r.governor || 'normal'));
         setTimeout(refresh, 300);
       } else {
@@ -1517,8 +1538,7 @@
         refresh();
       }
     }, function(err){
-      govBusy = false;
-      repairGovBtn.disabled = false;
+      govBusy = false; refreshButtonStates();
       toast('修复失败: ' + (err && err.message ? err.message : '命令错误'));
       refresh();
     });
@@ -1530,15 +1550,16 @@
     (function(btn){
       btn.addEventListener('click', function(){
         var a = btn.getAttribute('data-algo');
-        if (algoBusy || a === algo) return;
-        algoBusy = true;
+        if (testRunning || algoBusy || a === algo) return;
+        algoBusy = true; refreshButtonStates();
         ctl('set-algo ' + a, 8000).then(function(out){
-          algoBusy = false;
+          algoBusy = false; refreshButtonStates();
           var r = null;
           try { r = JSON.parse(String(out).trim()); } catch(e) {}
           if (r && r.ok) {
             algo = (r.algo === 'legacy') ? 'legacy' : 'pid';
             renderAlgo();
+            refreshButtonStates();
             if (lastData) updateSliderUi(lastData.wall, lastData.release);
             toast('控制算法: ' + (algo === 'pid' ? 'PID·AIMD' : '旧版线性'));
             setTimeout(refresh, 300);
@@ -1547,7 +1568,7 @@
             refresh();
           }
         }, function(err){
-          algoBusy = false;
+          algoBusy = false; refreshButtonStates();
           toast('切换失败: ' + (err && err.message ? err.message : '命令错误'));
           refresh();
         });
@@ -1576,26 +1597,53 @@
   function fmtMs(v){
     return (v !== null && v !== undefined && Number(v) >= 0) ? (Number(v) + 'ms') : '—';
   }
-  function updateTestUi(){
+  function updateButtonStates(){
+    function setDisabled(id, val){
+      var el = $(id);
+      if (el) el.disabled = !!val;
+    }
+    var busy = !!(wallBusy || boostBusy || algoBusy || intervalBusy || pidBusy || applying || govBusy || autoGovBusy);
+    var backendBlocked = !!lastData && (!lastData.daemon || !lastData.sensor || Number(lastData.sensor) === 0);
+    var notReady = !lastData || testRunning || wallOff || manualNeeded || backendBlocked;
+    var govLocked = !!(lastData && Number(lastData.governor_locked) === 1);
+    var autoGovAllowed = !testRunning && !wallBusy && !govBusy && !autoGovBusy;
+
     var btn = $('testBtn');
-    var notReady = wallOff || manualNeeded;
     if (btn) {
       btn.textContent = testRunning ? '测试中…' : '开始测试';
-      btn.disabled = testRunning || notReady;
+      btn.disabled = notReady || busy;
     }
-    var stop = $('testStop');
-    if (stop) stop.style.display = testRunning ? '' : 'none';
-    var us = $('boostSwitch');
-    if (us) us.disabled = testRunning || notReady;
-    var sb = $('stateBadge');
-    if (sb) sb.disabled = wallBusy || testRunning || !lastData;
-    var mb = $('manualEnableBtn');
-    if (mb) mb.disabled = wallBusy || testRunning || !lastData;
+    var stopBtn = $('testStop');
+    if (stopBtn) { stopBtn.style.display = testRunning ? '' : 'none'; stopBtn.disabled = !testRunning; }
+    setDisabled('boostSwitch', testRunning || notReady || busy);
+    setDisabled('stateBadge', wallBusy || testRunning || !lastData);
+    setDisabled('manualEnableBtn', wallBusy || testRunning || !lastData);
+    setDisabled('applyBtn', applying || testRunning || !lastData || (lastAppliedWall !== null && Math.round(Number(slider.value)) === Math.round(Number(lastAppliedWall))) || wallBusy);
+    setDisabled('intervalSlider', testRunning || busy);
+    setDisabled('intervalInput', testRunning || busy);
+    setDisabled('autoGovSwitch', !autoGovAllowed || !lastData);
+    setDisabled('repairGovBtn', !govLocked || testRunning || busy);
+    setDisabled('testStop', !testRunning);
+    setDisabled('copyTest', !lastTest);
+    setDisabled('refreshDiag', !!diagBusy || testRunning);
+    setDisabled('copyDiag', !!diagBusy || !$('diagBox').value || $('diagBox').value === '生成中…');
+    setDisabled('pidToggle', algo !== 'pid' || testRunning || busy);
+    setDisabled('resetPid', testRunning || busy);
+    setDisabled('resetTemps', testRunning || busy || !tempsAreCustom());
     var bs = $('algoSeg').getElementsByTagName('button');
-    for (var i = 0; i < bs.length; i++) bs[i].disabled = testRunning;
+    for (var i = 0; i < bs.length; i++) bs[i].disabled = testRunning || busy;
     var live = $('testLive');
     if (live && testRunning) live.classList.add('show');
+    var manualDetails = $('manualDetails');
+    if (manualDetails) manualDetails.style.pointerEvents = busy ? 'none' : '';
+    var wallDetails = $('wallDetails');
+    if (wallDetails) wallDetails.classList.toggle('disabled', testRunning || busy);
+    var pidDetails = $('pidDetails');
+    if (pidDetails) pidDetails.classList.toggle('disabled', testRunning || busy || algo !== 'pid');
   }
+  function updateTestUi(){ updateButtonStates(); }
+  function refreshButtonStates(){ if (typeof updateButtonStates === "function") updateButtonStates(); }
+  function busyGlobal(){ return !!(wallBusy || boostBusy || algoBusy || intervalBusy || pidBusy || applying || govBusy || autoGovBusy); }
   function renderTestLive(st){
     if (!st) return;
     lastTest = null;
@@ -1617,6 +1665,7 @@
     var pct = Math.min(100, Math.round((isFinite(el) ? el : 0) / 15000 * 100));
     $('testBar').style.width = pct + '%';
     drawTestChart();
+    updateTestUi();
   }
   function renderTestResult(st){
     if (!st) return;
@@ -1657,6 +1706,7 @@
     $('testResult').innerHTML = html;
     $('testResult').classList.add('show');
     drawTestChart();
+    updateTestUi();
   }
   function stopTestPolling(){
     if (testPollTimer) {
@@ -1728,9 +1778,14 @@
   $('testBtn').addEventListener('click', function(){
     if (testRunning) return;
     if (wallOff || manualNeeded) { toast('请先确认诊断并手动启用温控墙'); return; }
+    if (!lastData || !lastData.daemon || Number(lastData.sensor) === 0) {
+      toast('守护或温度传感器不可用，无法测试');
+      return;
+    }
     if (!window.confirm('烤机会让 CPU 短时满载并明显发热，约 15 秒，可随时停止。继续？')) return;
     testPollFails = 0;
     ctl('test-start', 8000).then(function(out){
+      refreshButtonStates();
       var r = null;
       try { r = JSON.parse(String(out).trim()); } catch(e) {}
       if (r && r.ok) {
@@ -1762,16 +1817,21 @@
   });
   $('testStop').addEventListener('click', function(){
     if (!testRunning) return;
+    var stopBtn = $('testStop');
+    if (stopBtn) { stopBtn.disabled = true; }
     ctl('test-stop', 8000).then(function(out){
+      refreshButtonStates();
       testRunning = false;
       stopTestPolling();
       updateTestUi();
       setTimeout(refreshTestStatus, 300);
     }, function(err){
+      updateTestUi();
       toast('停止失败: ' + (err && err.message ? err.message : '命令错误'));
     });
   });
   $('copyTest').addEventListener('click', function(){
+    if (testRunning) { toast('测试进行中，结束后再复制结果'); return; }
     if (!lastTest) { toast('暂无测试结果'); return; }
     copyText('### test ###\n' + JSON.stringify(lastTest, null, 2),
              '已复制测试报告', '复制失败，请展开诊断数据手动复制');
@@ -2164,6 +2224,8 @@
     }
     var pt = $('pidToggle');
     if (pt) pt.disabled = (algo !== 'pid');
+    var ags = $('autoGovSwitch');
+    if (ags) ags.disabled = testRunning || wallBusy || govBusy || autoGovBusy;
   }
 
   function cpuLabel(cpus){
@@ -2200,7 +2262,7 @@
   function render(d){
     if (!d) return;
     lastData = d;
-
+    try {
     algo = (d.algo === 'legacy') ? 'legacy' : 'pid';
     margin = Number(d.margin);
     if (!isFinite(margin) || margin < 1) margin = DEFAULT_MARGIN;
@@ -2236,6 +2298,7 @@
     if (isFinite(mx) && mx > wallMin) wallMax = Math.round(mx);
     if (Number(slider.min) !== wallMin) slider.min = String(wallMin);
     if (Number(slider.max) !== wallMax) slider.max = String(wallMax);
+    if (lastAppliedWall === null || dragging) { var _cw = Number(d.wall); if (isFinite(_cw) && _cw > 0) lastAppliedWall = _cw; }
 
     var sensor = Number(d.sensor) !== 0;
     var t = Number(d.cpu_temp) || 0;
@@ -2245,7 +2308,7 @@
     var badgeState = manualNeeded ? 'unknown' : (wallOff ? 'off' : (sensor ? (d.state || 'released') : 'unknown'));
     badge.className = 'badge' + (badgeState && badgeState !== 'unknown' ? ' ' + badgeState : ' unknown');
     badge.textContent = manualNeeded ? '待手动启用' : (wallOff ? '已关闭' : (sensor ? stateLabel(d.state) : '无数据'));
-    badge.disabled = wallBusy || testRunning || !lastData;
+    // badge disabled state is applied by updateButtonStates()
     badge.title = manualNeeded ? '已查看诊断后，点击手动启用本模块温控墙' : (wallOff ? '点击重新打开本模块温控墙' : '点击关闭本模块温控墙');
     badge.setAttribute('aria-label', badge.title);
 
@@ -2292,10 +2355,12 @@
     if (govWarn) govWarn.classList.toggle('show', govLocked);
     if (govLocked) {
       var _gl = (d.preflight && d.preflight.unexpected_limiters) ? String(d.preflight.unexpected_limiters) : '';
-      var _gh = (_gl.indexOf('uperf') >= 0) ? '检测到 uperf 已启用：请把 uperf/Scene 切到 balance 或 performance，或停用它。' : '请检查其他性能模块或系统省电模式。';
+      var _gh = (_gl.indexOf('uperf') >= 0) ?
+        '检测到 uperf 模块目录已启用（不等于 uperf 正在运行，也不代表它正在使用 powersave 模式）：请检查 uperf/Scene 的当前模式，或切换/停用它。' :
+        '请检查其他性能模块或系统省电模式。';
       if (autoGovOn) _gh = '自动修复已开启：守护会在检测到 powersave 时尝试恢复，最多 3 次。' + _gh;
       $('governorWarnText').textContent = '检测到 CPU governor 为 ' + (d.governor || 'powersave') +
-        '，CPU 被锁在最低频。这通常来自其他性能模块（如 uperf/Scene）的 powersave 模式或系统省电模式，' +
+        '，CPU 被锁在最低频。这通常来自其他性能模块的 powersave 模式或系统省电模式，' +
         '不是本模块的温度墙。' + _gh;
     }
 
@@ -2380,6 +2445,8 @@
       ' · 看门狗 ' + (d.watchdog ? '运行中' : '未运行');
     updateTestUi();
     drawTestChart();
+    refreshButtonStates();
+    } catch(e) { try { refreshButtonStates(); } catch(_e) {} throw e; }
   }
 
   $('zonesDetails').addEventListener('toggle', function(){
@@ -2413,6 +2480,7 @@
   }
   function refreshFail(){
     fails++;
+    refreshButtonStates();
     if (fails >= 3) {
       var eb = $('errbox');
       eb.style.display = 'block';
@@ -2441,13 +2509,16 @@
     if (diagBusy) return;
     diagBusy = true;
     $('diagBox').value = '生成中…';
+    refreshButtonStates();
     ctl('diagnostics', 30000).then(function(res){
       diagBusy = false;
       $('diagBox').value = res;
+      refreshButtonStates();
     }, function(err){
       diagBusy = false;
       $('diagBox').value = '单条诊断生成失败：' + (err && err.message ? err.message : '命令错误') +
         '\n请确认模块已启用，并检查 root 权限。';
+      refreshButtonStates();
     });
   }
   diag.addEventListener('toggle', function(){
