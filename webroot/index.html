@@ -285,11 +285,50 @@
     if (info && info.moduleDir) DIR = info.moduleDir;
   } catch(e) {}
 
-  function sh(cmd){
-    try { return window.ksu.exec(cmd); } catch(e) { return ''; }
+  // KernelSU/SukiSU 的同步 exec() 底层是 libsu 的 fastCmd()，它只返回“单行”输出。
+  // components / log 是多行文本，用同步版会被截成最后一行（表现为空白）。
+  // 改用带 callback 的异步 exec(cmd, cb)：Kotlin 侧把 stdout 各行用 \n 拼好后回调。
+  var cmdSeq = 0;
+  function execCmd(cmd, timeoutMs){
+    timeoutMs = timeoutMs || 12000;
+    return new Promise(function(resolve, reject){
+      if (!window.ksu || !window.ksu.exec) {
+        reject(new Error('no ksu exec'));
+        return;
+      }
+      var cb = '__tw_cb_' + (++cmdSeq);
+      var done = false;
+      var timer = setTimeout(function(){
+        if (done) return;
+        done = true;
+        try { delete window[cb]; } catch(e) {}
+        reject(new Error('命令超时'));
+      }, timeoutMs);
+      window[cb] = function(code, out, err){
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        try { delete window[cb]; } catch(e) {}
+        out = (out === null || out === undefined) ? '' : String(out);
+        err = (err === null || err === undefined) ? '' : String(err);
+        if (out.length > 0 || code === 0) resolve(out);
+        else reject(new Error(err || ('exit ' + code)));
+      };
+      try {
+        window.ksu.exec(cmd, cb);
+      } catch(e) {
+        // 老版本没有 callback 重载时退回同步接口（多行会受影响，但不会崩）
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        try { delete window[cb]; } catch(_e) {}
+        try { resolve(String(window.ksu.exec(cmd) || '')); }
+        catch(_e2) { reject(e); }
+      }
+    });
   }
-  function ctl(args){
-    return sh('/system/bin/sh "' + DIR + '/thermal_ctl.sh" ' + args);
+  function ctl(args, timeoutMs){
+    return execCmd('/system/bin/sh "' + DIR + '/thermal_ctl.sh" ' + args, timeoutMs);
   }
   function toast(msg){
     if (window.ksu.toast) window.ksu.toast(msg);
@@ -357,18 +396,23 @@
   function applyWall(v){
     if (applying) return;
     applying = true;
-    var out = ctl('set ' + v);
-    applying = false;
-    var r = null;
-    try { r = JSON.parse(String(out).trim()); } catch(e) {}
-    if (r && r.ok) {
-      toast('温度墙已设为 ' + r.wall + '℃');
-      updateSliderUi(r.wall, r.release);
-      setTimeout(refresh, 300);
-    } else {
-      toast('设置失败' + (r && r.err ? ': ' + r.err : ''));
+    ctl('set ' + v, 8000).then(function(out){
+      applying = false;
+      var r = null;
+      try { r = JSON.parse(String(out).trim()); } catch(e) {}
+      if (r && r.ok) {
+        toast('温度墙已设为 ' + r.wall + '℃');
+        updateSliderUi(r.wall, r.release);
+        setTimeout(refresh, 300);
+      } else {
+        toast('设置失败' + (r && r.err ? ': ' + r.err : ''));
+        refresh();
+      }
+    }, function(err){
+      applying = false;
+      toast('设置失败: ' + (err && err.message ? err.message : '命令错误'));
       refresh();
-    }
+    });
   }
 
   function renderZones(d){
@@ -456,22 +500,26 @@
   function refresh(){
     if (refreshing) return;
     refreshing = true;
-    var out = ctl('status');
-    refreshing = false;
-    if (!out) {
+    ctl('status', 8000).then(function(out){
+      refreshing = false;
+      if (!out) {
+        refreshFail();
+        return;
+      }
+      try {
+        var d = JSON.parse(String(out).trim());
+        fails = 0;
+        var eb = $('errbox');
+        eb.style.display = 'none';
+        eb.textContent = '';
+        render(d);
+      } catch(e) {
+        refreshFail();
+      }
+    }, function(err){
+      refreshing = false;
       refreshFail();
-      return;
-    }
-    try {
-      var d = JSON.parse(String(out).trim());
-      fails = 0;
-      var eb = $('errbox');
-      eb.style.display = 'none';
-      eb.textContent = '';
-      render(d);
-    } catch(e) {
-      refreshFail();
-    }
+    });
   }
   function refreshFail(){
     fails++;
@@ -483,18 +531,40 @@
   }
 
   var compDetails = $('compDetails');
+  var compLoading = false;
   compDetails.addEventListener('toggle', function(){
-    if (compDetails.open) {
-      $('compText').textContent = ctl('components');
-    }
+    if (!compDetails.open || compLoading) return;
+    compLoading = true;
+    $('compText').textContent = '加载中…';
+    ctl('components', 20000).then(function(text){
+      compLoading = false;
+      $('compText').textContent = text || '(空)';
+    }, function(err){
+      compLoading = false;
+      $('compText').textContent = '读取失败：' + (err && err.message ? err.message : '命令错误');
+    });
   });
 
   var diag = $('diagDetails');
+  var diagBusy = false;
   function buildDiag(){
-    var st = ctl('status');
-    var cp = ctl('components');
-    var lg = ctl('log');
-    $('diagBox').value = '### status ###\n' + st + '\n### components ###\n' + cp + '\n### log ###\n' + lg;
+    if (diagBusy) return;
+    diagBusy = true;
+    $('diagBox').value = '生成中…';
+    Promise.all([
+      ctl('status', 20000),
+      ctl('components', 20000),
+      ctl('log', 20000)
+    ]).then(function(res){
+      diagBusy = false;
+      $('diagBox').value = '### status ###\n' + res[0] +
+        '\n### components ###\n' + res[1] +
+        '\n### log ###\n' + res[2];
+    }, function(err){
+      diagBusy = false;
+      $('diagBox').value = '生成失败：' + (err && err.message ? err.message : '命令错误') +
+        '\n请确认模块已启用，并检查 root 权限。';
+    });
   }
   diag.addEventListener('toggle', function(){
     if (diag.open) buildDiag();
