@@ -1,6 +1,6 @@
 id=thermal_wall_95
-name=CPU 温控墙 95℃ (Ace 6)
-version=4.2.0
-versionCode=20
-author=DSH, quark
-description=userspace CPU 温控 + KernelSU WebUI。PID·AIMD 稳温（可切旧版线性）+ 近墙 0.2s 快轮询；自动对齐频率表；系统 cooling/msm_performance 独立上限保留；可选解锁本模块 max；内置烤机自检（500ms 降频/回墙判定）；看门狗；WebUI 亮/暗主题、温区/组件/日志诊断。
+name=用户态 CPU 温控墙
+version=4.5.0
+versionCode=45
+author=Deepseek V4.1Flash, quark
+description=用户态 CPU 温控墙 + KernelSU WebUI。自动发现 1-4 个 CPU 集群与 CPU 结温区（首测 Ace 6/SM8750，面向欧加真扩展）；独立关闭温控墙；高性能模式只抬上限、墙继续生效；新 PID/AIMD 减少回落、加快回升；100ms 高频/近墙采样；系统 cooling/msm_performance 独立上限保留；烤机自检；看门狗；亮暗主题与诊断。
