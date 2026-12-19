@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# userspace thermal wall service v4.5.0 — 开机启动看门狗
+# userspace thermal wall service v0.4.5 — 开机启动看门狗
 
 PATH=/system/bin:/system/xbin:/vendor/bin:/odm/bin:$PATH
 export PATH
@@ -51,7 +51,7 @@ log_now "service.sh starting"
 kill_pidfile "$WDPID" "thermal_watchdog.sh"
 kill_pidfile "$PIDFILE" "thermal_daemon.sh"
 
-# 2) 按完整路径兜底清理旧版本遗留进程（4.0.0 的 web_server 等）
+# 2) 按完整路径兜底清理旧版本遗留进程（v0.4.0 的 web_server 等）
 pkill -f "$DIR/thermal_watchdog.sh" 2>/dev/null
 pkill -f "$DIR/thermal_daemon.sh" 2>/dev/null
 pkill -f "$DIR/web_server.sh" 2>/dev/null
@@ -70,17 +70,17 @@ rm -f "$PIDFILE" "$WDPID" "$STOP" "$DIR/web_server.sh" "$DIR/web_server.pid" "$D
       "$DIR/test.json" "$DIR/test.status" "$DIR/test.pid" "$DIR/test_load.pid" "$DIR/test.log" \
       "$DIR/zones.list" "$DIR/zones.kind" 2>/dev/null
 
-# 4.2 的 unlock 是“暂停温控墙”；4.5 改为“高性能模式，墙继续生效”。
-# 升级后保留开关状态，但含义按 4.5 执行。
+# v0.4.2 的 unlock 是“暂停温控墙”；v0.4.5 改为“高性能模式，墙继续生效”。
+# 升级后保留开关状态，但含义按 v0.4.5 执行。
 if [ -e "$DIR/unlock" ]; then
     : > "$DIR/boost" 2>/dev/null
     rm -f "$DIR/unlock" 2>/dev/null
 fi
 
-# 4.5 把默认目标余量从 2℃收紧到 1℃（目标=墙-1），以解决“频率落过低”。
-# 只对尚未标记为 4.5 的旧配置且 MARGIN_C 恰为旧默认 2 时迁移一次；
+# v0.4.5 把默认目标余量从 2℃收紧到 1℃（目标=墙-1），以解决“频率落过低”。
+# 只对尚未标记为 v0.4.5 的旧配置且 MARGIN_C 恰为旧默认 2 时迁移一次；
 # 用户后续手动改过则不再自动改。只替换 MARGIN_C 这一行，保留其余配置。
-if [ ! -f "$DIR/.v45" ]; then
+if [ ! -f "$DIR/.v045" ]; then
     if [ -f "$DIR/config" ]; then
         _old_m=$(sed -n 's/^MARGIN_C=//p' "$DIR/config" 2>/dev/null | head -n 1)
         if [ "$_old_m" = "2" ]; then
@@ -90,10 +90,10 @@ if [ ! -f "$DIR/.v45" ]; then
                 printf '%s=%s\n' "$_k" "$_v"
             done < "$DIR/config" > "$DIR/config.tmp" 2>/dev/null && \
                 mv -f "$DIR/config.tmp" "$DIR/config" 2>/dev/null && \
-                log_now "config migrated: MARGIN_C 2 -> 1 (v4.5 default)"
+                log_now "config migrated: MARGIN_C 2 -> 1 (v0.4.5 default)"
         fi
     fi
-    : > "$DIR/.v45" 2>/dev/null
+    : > "$DIR/.v045" 2>/dev/null
 fi
 
 # 4) 启动看门狗，由它拉起并看护 daemon

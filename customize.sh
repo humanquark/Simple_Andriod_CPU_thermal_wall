@@ -3,7 +3,7 @@
 ui_print ""
 ui_print "  ╔════════════════════════════════════════╗"
 ui_print "  ║    用户态 CPU 温控墙  ·  欧加真适配     ║"
-ui_print "  ║   v4.5.0  PID 温控 + KSU WebUI          ║"
+ui_print "  ║   v0.4.5  PID 温控 + KSU WebUI          ║"
 ui_print "  ╚════════════════════════════════════════╝"
 ui_print ""
 ui_print "  - 机制: 用户态读 CPU 结温 + 写各集群 scaling_max_freq"
@@ -28,6 +28,6 @@ if [ -d "$MODPATH" ]; then
   chmod 0755 "$MODPATH/uninstall.sh" 2>/dev/null
 fi
 ui_print "  ✓ 安装完成，重启后生效"
-ui_print "  · 开发者: Deepseek V4.1Flash, quark"
+ui_print "  · 开发者: Deepseek V4.1Flash, humanquark"
 ui_print "  ✓ 打开管理器 → 模块 → WebUI"
 ui_print ""

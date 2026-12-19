@@ -12,7 +12,7 @@ wall_off
 device.info
 zones.list
 zones.kind
-.v45
+.v045
 test.json
 test.status
 test.pid

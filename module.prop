@@ -1,6 +1,6 @@
 id=thermal_wall_95
 name=用户态 CPU 温控墙
-version=4.5.0
+version=0.4.5
 versionCode=45
-author=Deepseek V4.1Flash, quark
+author=Deepseek V4.1Flash, humanquark
 description=用户态 CPU 温控墙 + KernelSU WebUI。自动发现 1-4 个 CPU 集群与 CPU 结温区（首测 Ace 6/SM8750，面向欧加真扩展）；独立关闭温控墙；高性能模式只抬上限、墙继续生效；新 PID/AIMD 减少回落、加快回升；100ms 高频/近墙采样；系统 cooling/msm_performance 独立上限保留；烤机自检；看门狗；亮暗主题与诊断。

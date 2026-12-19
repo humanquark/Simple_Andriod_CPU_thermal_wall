@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 用户态 CPU 温控墙 ctl v4.5.0 — WebUI 调用的查询/设置脚本
+# 用户态 CPU 温控墙 ctl v0.4.5 — WebUI 调用的查询/设置脚本
 # 用法:
 #   status | set <wall> | set-algo <pid|legacy> | set-boost <on|off>
 #   set-wall <on|off> | set-unlock <on|off>（兼容别名，控制 boost）

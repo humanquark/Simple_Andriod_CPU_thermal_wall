@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# thermal_lib.sh v4.5.0 — daemon / ctl / self-test 共用的硬件发现代码
+# thermal_lib.sh v0.4.5 — daemon / ctl / self-test 共用的硬件发现代码
 #
 # 目标：不再写死 cpu0/cpu6 与两簇。按内核实际暴露的 cpufreq policy 发现
 # 1..4 个 CPU 集群（欧加真常见 2 簇或 3 簇），按实际 thermal_zone 类型发现
@@ -197,7 +197,7 @@ tw_validate_clusters() {
     CL_COUNT=$_n
 }
 
-# 读取 ceilings 文件：支持 4.2 的 SILVER_CEIL/PRIME_CEIL 和新的 CLUSTERn_CEIL。
+# 读取 ceilings 文件：支持 v0.4.2 的 SILVER_CEIL/PRIME_CEIL 和新的 CLUSTERn_CEIL。
 # 输出 CL_CEIL_i（配置值，未升级覆盖；缺失/非法/越界时取集群最大值）。
 tw_load_ceilings() {
     local _file=$1 _k _v _c0 _c1 _c2 _c3 _i _max _cfg _x
@@ -227,7 +227,7 @@ tw_load_ceilings() {
     done
 }
 
-# 首次生成 ceilings（尽量保留旧文件格式的前两个键，便于回退 4.2）
+# 首次生成 ceilings（尽量保留旧文件格式的前两个键，便于回退 v0.4.2）
 tw_write_default_ceilings() {
     local _file=$1 _i _k; local _vals=""
     _i=0
