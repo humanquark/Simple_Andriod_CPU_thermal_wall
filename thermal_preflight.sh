@@ -236,22 +236,15 @@ if [ -n "$L1" ] && [ -n "$L2" ]; then
     fi
 fi
 
-# ---------- 外部温控进程 / 冲突模块 ----------
-if command -v ps >/dev/null 2>&1; then
-    ps -A -o PID,ARGS 2>/dev/null | grep -E 'thermal-engine|thermal-service|mi_thermald|thermal_hal|mi_thermal|perfservice|perf2-hal|msm_performance|joyose' | grep -Ev 'grep|thermal_ctl\.sh|thermal_preflight\.sh|thermal_daemon\.sh|thermal_watchdog\.sh' > "$DIR/.preflight_ps.tmp" 2>/dev/null
-    if [ -s "$DIR/.preflight_ps.tmp" ]; then
-        EXTERNAL_THERMAL=1
-        EXTERNAL_NAMES=$(awk '{n=$2; sub(".*/", "", n); print n}' "$DIR/.preflight_ps.tmp" 2>/dev/null | sort -u | tr '\n' ' ' | sed 's/ $//')
-        psan "$EXTERNAL_NAMES"; EXTERNAL_NAMES=$OUT_S
-    fi
-    rm -f "$DIR/.preflight_ps.tmp" 2>/dev/null
-fi
+# ---------- 冲突模块（只读检查，不启动外部进程） ----------
 for m in uperf encore thermal_restore_16; do
     _md="${TW_MODS:-/data/adb/modules}/$m"
     if [ -d "$_md" ] && [ ! -e "$_md/disable" ]; then
         add_unexpected_limiter "module=$m"
         add_warning "third_party_module=$m"
-        if [ "$SAFE" = 1 ]; then
+        # uperf/encore 很常见，只记录提示；thermal_restore_16 已知会导致
+        # 卡第二屏/异常限频，继续阻断自动启用。
+        if [ "$m" = "thermal_restore_16" ] && [ "$SAFE" = 1 ]; then
             SAFE=0
             REASON="third_party_thermal_module"
             REASON_DETAIL="module=$m"

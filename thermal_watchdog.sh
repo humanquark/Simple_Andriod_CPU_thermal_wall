@@ -55,16 +55,26 @@ need_manual() {
 }
 
 run_preflight() {
-    local tmp="$PREFLIGHT_FILE.tmp" out="" safe=0
+    local tmp="$PREFLIGHT_FILE.tmp" out="" safe=0 _try=1
     if [ ! -f "$PREFLIGHT" ]; then
         [ -f "$PREFLIGHT_FILE" ] || : > "$PREFLIGHT_FILE" 2>/dev/null
         return 1
     fi
-    if command -v timeout >/dev/null 2>&1; then
-        out=$(timeout 8 sh "$PREFLIGHT" 2>/dev/null)
-    else
-        out=$(sh "$PREFLIGHT" 2>/dev/null)
-    fi
+    # 早期启动/省电模式下 ps、热区扫描可能超过 8 秒；给足时间并在空输出时
+    # 重试一次，避免把一次瞬时失败记成“预检失败”并让红米设备一直待手动启用。
+    while [ "$_try" -le 2 ]; do
+        if command -v timeout >/dev/null 2>&1; then
+            out=$(timeout 15 sh "$PREFLIGHT" 2>/dev/null)
+        else
+            out=$(sh "$PREFLIGHT" 2>/dev/null)
+        fi
+        case "$out" in
+            '{'*) break ;;
+        esac
+        out=""
+        [ "$_try" -lt 2 ] && sleep 1
+        _try=$(( _try + 1 ))
+    done
     case "$out" in
         *'"safe":1'*) safe=1 ;;
         *) safe=0 ;;

@@ -3,7 +3,7 @@
 # 用法:
 #   status | set <wall> | set-algo <pid|legacy> | set-boost <on|off>
 #   set-interval <ms> | set-pid <target|knee|kp|ki|kd|floor|strength|time> <value>
-#   set-strength <0..100>（兼容别名） | reset-pid | reset-temps
+#   set-strength <0..100>（兼容别名） | reset-pid | reset-temps | repair-governor
 #   set-wall <on|off> | set-unlock <on|off>（兼容别名，控制 boost）
 #   test-start | test-status | test-stop | components | log | diagnostics
 
@@ -765,6 +765,8 @@ status)
     tw_read_kernel_trip_c 2>/dev/null && kernel_trip=$OUT_TRIP_C
 
     cjson=""
+    _gov_first=""
+    _gov_same=1
     CUR_OVER_REQUEST=0
     AFTER_LOOP_REQ=""
     _targets=""
@@ -793,6 +795,11 @@ status)
         is_uint "$s_max" || s_max=0
         is_uint "$s_min" || s_min=0
         sanitize "$s_gov"; s_gov=$OUT_STR
+        if [ -z "$_gov_first" ]; then
+            _gov_first=$s_gov
+        elif [ "$s_gov" != "$_gov_first" ]; then
+            _gov_same=0
+        fi
         _cpus=$(printf '%s' "$_cpus" | tr ' ' ',')
         if [ "$ci" -gt 0 ]; then cjson="$cjson,"; fi
         _target_req=0
@@ -810,6 +817,8 @@ status)
         ci=$(( ci + 1 ))
     done
 
+    _gov_lock=0
+    if [ "$_gov_same" = 1 ] && [ "$_gov_first" = "powersave" ]; then _gov_lock=1; fi
     _manual=0
     [ -e "$MANUAL_FILE" ] && _manual=1
     _user_off=0
@@ -826,8 +835,8 @@ status)
     [ "$WATCHDOG_LOOP" = 1 ] && _loop=1
     _state_out="$state"
     if [ "$WALL_OFF" = 1 ] && [ "$_manual" = 0 ] && [ "$_user_off" = 0 ]; then _state_out="manual"; fi
-    printf '{"ts":%s,"version":"%s","wall":%s,"wall_min":%s,"wall_max":%s,"release":%s,"interval":%s,"interval_ms":%s,"strength":%s,"time_ms":%s,"kp":%s,"ki":%s,"kd":%s,"floor":%s,"algo":"%s","margin":%s,"target":%s,"knee":%s,"knee_margin":%s,"test_boost":%s,"test_wall":%s,"effective_wall":%s,"effective_target":%s,"boost":%s,"wall_off":%s,"manual_enabled":%s,"off_reason":"%s","user_off":%s,"preflight":{"safe":%s,"reason":"%s","detail":"%s","ts":%s,"profile":"%s","unexpected_zones":"%s","unexpected_cooling":"%s","unexpected_limiters":"%s","warnings":"%s"},"startup_loop":%s,"daemon_exit":"%s","external_thermal":%s,"cpu_limit_detected":%s,"daemon":%s,"watchdog":%s,"sensor":%s,"sensor_kind":"%s","cool":%s,"cpu_temp":%s,"kernel_trip_c":%s,"state":"%s","device":{"soc":"%s","model":"%s","vendor":"%s","brand":"%s"},"props":{"soc":"%s","manufacturer":"%s","brand":"%s","model":"%s","incremental":"%s"},"clusters":[%s],"zones":[%s]}\n' \
-        "$now" "$VER" "$WALL_C" "$MIN_WALL" "$MAX_WALL" "$RELEASE_C" "$INTERVAL" "$INTERVAL_MS" "$STRENGTH" "$TIME_MS" "$KP" "$KI" "$KD" "$FLOOR" "$ALGO" "$MARGIN_C" "$TARGET_C" "$KNEE_C" "$KNEE_MARGIN_C" "$TEST_BOOST" "$TEST_WALL" "$_eff_wall" "$_eff_target" "$BOOST" "$WALL_OFF" "$_manual" "$_off_reason" "$_user_off" "$PREFLIGHT_SAFE" "$PREFLIGHT_REASON" "$PREFLIGHT_DETAIL" "$LAST_PREFLIGHT" "$PREFLIGHT_PROFILE" "$PREFLIGHT_UNEXPECTED_ZONES" "$PREFLIGHT_UNEXPECTED_COOLING" "$PREFLIGHT_UNEXPECTED_LIMITERS" "$PREFLIGHT_WARNINGS" "$_loop" "$DAEMON_EXIT_REASON" "$PROC_EXTERNAL" "$CUR_OVER_REQUEST" "$daemon" "$wd" "$_valid" "$CPU_ZONE_KIND" "$cool" "$tc" "$kernel_trip" "$_state_out" "$DEV_SOC" "$DEV_MODEL" "$DEV_VENDOR" "$DEV_BRAND" "$PROP_SOC" "$PROP_MANUFACTURER" "$PROP_BRAND" "$PROP_MODEL" "$PROP_INCREMENTAL" "$cjson" "$zjson"
+    printf '{"ts":%s,"version":"%s","wall":%s,"wall_min":%s,"wall_max":%s,"release":%s,"interval":%s,"interval_ms":%s,"strength":%s,"time_ms":%s,"kp":%s,"ki":%s,"kd":%s,"floor":%s,"algo":"%s","margin":%s,"target":%s,"knee":%s,"knee_margin":%s,"test_boost":%s,"test_wall":%s,"effective_wall":%s,"effective_target":%s,"boost":%s,"wall_off":%s,"manual_enabled":%s,"off_reason":"%s","user_off":%s,"preflight":{"safe":%s,"reason":"%s","detail":"%s","ts":%s,"profile":"%s","unexpected_zones":"%s","unexpected_cooling":"%s","unexpected_limiters":"%s","warnings":"%s"},"startup_loop":%s,"daemon_exit":"%s","external_thermal":%s,"cpu_limit_detected":%s,"daemon":%s,"watchdog":%s,"sensor":%s,"sensor_kind":"%s","cool":%s,"cpu_temp":%s,"kernel_trip_c":%s,"state":"%s","governor":"%s","governor_locked":%s,"device":{"soc":"%s","model":"%s","vendor":"%s","brand":"%s"},"props":{"soc":"%s","manufacturer":"%s","brand":"%s","model":"%s","incremental":"%s"},"clusters":[%s],"zones":[%s]}\n' \
+        "$now" "$VER" "$WALL_C" "$MIN_WALL" "$MAX_WALL" "$RELEASE_C" "$INTERVAL" "$INTERVAL_MS" "$STRENGTH" "$TIME_MS" "$KP" "$KI" "$KD" "$FLOOR" "$ALGO" "$MARGIN_C" "$TARGET_C" "$KNEE_C" "$KNEE_MARGIN_C" "$TEST_BOOST" "$TEST_WALL" "$_eff_wall" "$_eff_target" "$BOOST" "$WALL_OFF" "$_manual" "$_off_reason" "$_user_off" "$PREFLIGHT_SAFE" "$PREFLIGHT_REASON" "$PREFLIGHT_DETAIL" "$LAST_PREFLIGHT" "$PREFLIGHT_PROFILE" "$PREFLIGHT_UNEXPECTED_ZONES" "$PREFLIGHT_UNEXPECTED_COOLING" "$PREFLIGHT_UNEXPECTED_LIMITERS" "$PREFLIGHT_WARNINGS" "$_loop" "$DAEMON_EXIT_REASON" "$PROC_EXTERNAL" "$CUR_OVER_REQUEST" "$daemon" "$wd" "$_valid" "$CPU_ZONE_KIND" "$cool" "$tc" "$kernel_trip" "$_state_out" "$_gov_first" "$_gov_lock" "$DEV_SOC" "$DEV_MODEL" "$DEV_VENDOR" "$DEV_BRAND" "$PROP_SOC" "$PROP_MANUFACTURER" "$PROP_BRAND" "$PROP_MODEL" "$PROP_INCREMENTAL" "$cjson" "$zjson"
     ;;
 
 set)
@@ -993,6 +1002,48 @@ reset-temps)
             "$(( WALL_C - MARGIN_C ))" "$MARGIN_C" "$(( WALL_C - MARGIN_C - KNEE_MARGIN_C ))" "$KNEE_MARGIN_C"
     else
         echo '{"ok":false,"err":"write_failed"}'
+    fi
+    ;;
+
+repair-governor)
+    _changed=0; _failed=0; _pick_all=""
+    ci=0
+    while [ "$ci" -lt "$CL_COUNT" ]; do
+        eval "_node=\$CL_NODE_$ci"
+        _gov=""; _avail=""; _pick=""; _back=""
+        IFS= read -r _gov < "$_node/scaling_governor" 2>/dev/null
+        # 只修复被锁在 powersave 的集群，其他 governor 一律不动。
+        if [ "$_gov" = "powersave" ]; then
+            IFS= read -r _avail < "$_node/scaling_available_governors" 2>/dev/null
+            if [ -n "$_avail" ]; then
+                for _g in walt schedutil ondemand interactive conservative performance; do
+                    case " $_avail " in
+                        *" $_g "*) _pick=$_g; break ;;
+                    esac
+                done
+            else
+                _pick="walt"
+            fi
+            if [ -n "$_pick" ]; then
+                chmod 644 "$_node/scaling_governor" 2>/dev/null
+                echo "$_pick" > "$_node/scaling_governor" 2>/dev/null
+                IFS= read -r _back < "$_node/scaling_governor" 2>/dev/null
+                if [ "$_back" = "$_pick" ]; then
+                    _changed=$(( _changed + 1 ))
+                    _pick_all="$_pick"
+                else
+                    _failed=1
+                fi
+            else
+                _failed=1
+            fi
+        fi
+        ci=$(( ci + 1 ))
+    done
+    if [ "$_changed" -gt 0 ]; then
+        printf '{"ok":true,"changed":%s,"partial":%s,"governor":"%s"}\n' "$_changed" "$_failed" "$_pick_all"
+    else
+        echo '{"ok":false,"err":"governor_repair_failed"}'
     fi
     ;;
 
@@ -1426,6 +1477,6 @@ log)
     ;;
 
 *)
-    echo "usage: thermal_ctl.sh status|set <wall>|set-algo <pid|legacy>|set-boost <on|off>|set-wall <on|off>|set-interval <ms>|set-pid <target|knee|kp|ki|kd|floor|strength|time> <value>|reset-pid|reset-temps|set-strength <0..100>|test-start|test-status|test-stop|components|log|diagnostics"
+    echo "usage: thermal_ctl.sh status|set <wall>|set-algo <pid|legacy>|set-boost <on|off>|set-wall <on|off>|set-interval <ms>|set-pid <target|knee|kp|ki|kd|floor|strength|time> <value>|reset-pid|reset-temps|repair-governor|set-strength <0..100>|test-start|test-status|test-stop|components|log|diagnostics"
     ;;
 esac

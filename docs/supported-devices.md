@@ -58,6 +58,12 @@ CPU 频率通过标准 `cpufreq` 接口控制，CPU 结温从 `/sys/class/therma
 - 0.5.0-pre8 卸载修复：守护/看门狗识别 `disable` 与 `remove` 标记，管理器卸载
   等待重启期间也立即释放频率；安装时发现旧进程、旧 `test_wall` 或 `remove`
   标记会自动清理并恢复被遗留的 max 请求，只处理本模块证据，不修改系统 trip。
+- 0.5.0-pre8 governor 诊断：全部集群为 `powersave` 时标记并提示（常见于
+  uperf/Scene 的 powersave 模式），提供只修复 powersave 集群的 governor 恢复
+  按钮；烤机遇到该状态不再把测试墙降到 70℃。
+- 0.5.0-pre8 写入容错：scaling_max 写入失败时只在该次写入 chmod 后重试，
+  避免系统重置节点权限后整轮控制全部 Permission denied；开机预检去掉 ps 扫描，
+  看门狗超时提高到 20 秒并在空输出时重试一次，避免早期启动误判 preflight_failed。
 - 机型表中的平台来自 OnePlusOSS 对应内核源码；具体地区型号以实际内核接口为准。
 
 如果设备使用的是这些 SoC 但工作异常，请先查看 WebUI 的“温控组件与参数”和

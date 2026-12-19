@@ -481,8 +481,14 @@ apply_cluster() {
     fi
 
     if [ "$write" = 1 ]; then
-        # 权限在启动时统一设置，写热路径不再 fork chmod。
-        echo "$target" > "$node/scaling_max_freq" 2>/dev/null
+        # 热路径先直接写；只有失败（系统/厂商把节点重置为只读）时才 chmod 重试，
+        # 既避免每次写都 fork chmod 的开销，也避免 pre7 那种永久 Permission denied。
+        if ! echo "$target" > "$node/scaling_max_freq" 2>/dev/null; then
+            chmod 644 "$node/scaling_max_freq" 2>/dev/null
+            if ! echo "$target" > "$node/scaling_max_freq" 2>/dev/null; then
+                log_event "${node%/cpufreq} 写入 $target 失败：节点不可写（系统权限/SELinux 限制）"
+            fi
+        fi
         new=""
         IFS= read -r new < "$node/scaling_max_freq" 2>/dev/null
         lastreq=$target

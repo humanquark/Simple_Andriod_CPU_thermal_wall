@@ -89,6 +89,7 @@ BOOST_TARGET_C=0
 BOOST_KNEE_C=0
 BOOST_MAX_JSON=""
 BOOST_ABS_JSON=""
+GOVERNOR_LOCKED=0
 WALL_REDUCED=0
 WALL_REDUCED_REASON=""
 FREQ_CUR=0
@@ -273,6 +274,21 @@ boost_effective() {
     return 0
 }
 
+# 所有集群都被外部 governor 锁为 powersave 时返回 0。
+all_powersave() {
+    local i node gov
+    [ "$CL_COUNT" -gt 0 ] || return 1
+    i=0
+    while [ "$i" -lt "$CL_COUNT" ]; do
+        eval "node=\$CL_NODE_$i"
+        gov=""
+        IFS= read -r gov < "$node/scaling_governor" 2>/dev/null
+        [ "$gov" = "powersave" ] || return 1
+        i=$(( i + 1 ))
+    done
+    return 0
+}
+
 # 记录所有集群当前 max 和硬件 max，便于报告分析系统锁频。
 snapshot_boost_strings() {
     local i node mx abs mj="" aj=""
@@ -334,9 +350,9 @@ cleanup() {
 }
 
 write_status() {
-    printf '{"running":true,"phase":"%s","elapsed_ms":%s,"temp_c":%s,"peak_c":%s,"wall":%s,"original_wall":%s,"target":%s,"knee":%s,"algo":"%s","max":[%s],"crossed":%s,"control_ms":%s,"recover_ms":%s,"freq_release_ms":%s,"boost_ok":%s,"boost_reason":"%s","wall_reduced":%s,"kernel_trip_c":%s,"complete":%s,"interrupted":%s,"sample_count":%s,"samples":[%s]}\n' \
+    printf '{"running":true,"phase":"%s","elapsed_ms":%s,"temp_c":%s,"peak_c":%s,"wall":%s,"original_wall":%s,"target":%s,"knee":%s,"algo":"%s","max":[%s],"crossed":%s,"control_ms":%s,"recover_ms":%s,"freq_release_ms":%s,"boost_ok":%s,"boost_reason":"%s","governor_locked":%s,"wall_reduced":%s,"kernel_trip_c":%s,"complete":%s,"interrupted":%s,"sample_count":%s,"samples":[%s]}\n' \
         "$PHASE" "$ELAPSED_MS" "$(( T_MC / 1000 ))" "$PEAK_C" "$WALL_C" "$ORIGINAL_WALL_C" "$TARGET_C" "$KNEE_C" "$ALGO" "$MAX_JSON" \
-        "$CROSSED" "$CONTROL_MS" "$RECOVER_MS" "$FREQ_RELEASE_MS" "$BOOST_OK" "$BOOST_REASON" "$WALL_REDUCED" "$TRIP_C" \
+        "$CROSSED" "$CONTROL_MS" "$RECOVER_MS" "$FREQ_RELEASE_MS" "$BOOST_OK" "$BOOST_REASON" "$GOVERNOR_LOCKED" "$WALL_REDUCED" "$TRIP_C" \
         "$COMPLETE" "$INTERRUPTED" "$SAMPLE_COUNT" "$S_JSON" > "$STATUS.tmp" 2>/dev/null && \
         mv -f "$STATUS.tmp" "$STATUS" 2>/dev/null
 }
@@ -345,11 +361,11 @@ write_result() {
     local epoch=""
     epoch=$(date +%s 2>/dev/null)
     case "$epoch" in ''|*[!0-9]*) epoch=0 ;; esac
-    printf '{"running":false,"ts":%s,"verdict":"%s","reason":"%s","advice":"%s","wall":%s,"original_wall":%s,"target":%s,"knee":%s,"margin":%s,"knee_margin":%s,"algo":"%s","start_c":%s,"peak_c":%s,"final_c":%s,"crossed":%s,"control_ms":%s,"recover_ms":%s,"freq_release_ms":%s,"recover_after_stop_ms":%s,"stop_ms":%s,"elapsed_ms":%s,"duration_target_ms":%s,"complete":%s,"interrupted":%s,"sample_count":%s,"daemon":%s,"already_min":%s,"safety_abort":%s,"cores":%s,"boost_ok":%s,"boost_reason":"%s","boost_attempts":%s,"boost_temp":%s,"boost_target":%s,"boost_knee":%s,"boost_max":[%s],"boost_abs":[%s],"wall_reduced":%s,"wall_reduced_reason":"%s","kernel_trip_c":%s,"post_control_max_c":%s,"over_wall_after_control":%s,"verdict_scope":"%s","samples":[%s]}\n' \
+    printf '{"running":false,"ts":%s,"verdict":"%s","reason":"%s","advice":"%s","wall":%s,"original_wall":%s,"target":%s,"knee":%s,"margin":%s,"knee_margin":%s,"algo":"%s","start_c":%s,"peak_c":%s,"final_c":%s,"crossed":%s,"control_ms":%s,"recover_ms":%s,"freq_release_ms":%s,"recover_after_stop_ms":%s,"stop_ms":%s,"elapsed_ms":%s,"duration_target_ms":%s,"complete":%s,"interrupted":%s,"sample_count":%s,"daemon":%s,"already_min":%s,"safety_abort":%s,"cores":%s,"boost_ok":%s,"boost_reason":"%s","governor_locked":%s,"boost_attempts":%s,"boost_temp":%s,"boost_target":%s,"boost_knee":%s,"boost_max":[%s],"boost_abs":[%s],"wall_reduced":%s,"wall_reduced_reason":"%s","kernel_trip_c":%s,"post_control_max_c":%s,"over_wall_after_control":%s,"verdict_scope":"%s","samples":[%s]}\n' \
         "$epoch" "$VERDICT" "$REASON" "$ADVICE" "$WALL_C" "$ORIGINAL_WALL_C" "$TARGET_C" "$KNEE_C" "$MARGIN_C" "$KNEE_MARGIN_C" "$ALGO" \
         "$START_C" "$PEAK_C" "$FINAL_C" "$CROSSED" "$CONTROL_MS" "$RECOVER_MS" "$FREQ_RELEASE_MS" "$RECOVER_STOP_MS" "$STOP_MS" \
         "$ELAPSED_MS" "$TEST_MS" "$COMPLETE" "$INTERRUPTED" "$SAMPLE_COUNT" "$DAEMON_OK" "$ALREADY_MIN" "$SAFETY_ABORT" "$CORES" \
-        "$BOOST_OK" "$BOOST_REASON" "$BOOST_ATTEMPTS_DONE" "$BOOST_TEMP_C" "$BOOST_TARGET_C" "$BOOST_KNEE_C" "$BOOST_MAX_JSON" "$BOOST_ABS_JSON" \
+        "$BOOST_OK" "$BOOST_REASON" "$GOVERNOR_LOCKED" "$BOOST_ATTEMPTS_DONE" "$BOOST_TEMP_C" "$BOOST_TARGET_C" "$BOOST_KNEE_C" "$BOOST_MAX_JSON" "$BOOST_ABS_JSON" \
         "$WALL_REDUCED" "$WALL_REDUCED_REASON" "$TRIP_C" "$POST_CONTROL_MAX_C" "$OVER_WALL_AFTER_CONTROL" "$VERDICT_SCOPE" "$S_JSON" > "$RESULT.tmp" 2>/dev/null && \
         mv -f "$RESULT.tmp" "$RESULT" 2>/dev/null
 }
@@ -447,6 +463,7 @@ while [ "$_attempt" -lt "$BOOST_ATTEMPTS" ]; do
     fi
 done
 if [ "$INTERRUPTED" = 1 ]; then PRE_INTERRUPT=1; fi
+if all_powersave; then GOVERNOR_LOCKED=1; fi
 if [ "$BOOST_OK" = 1 ]; then
     echo "test boost check: effective max reaches >=${BOOST_LOW_PCT}% for all clusters" >> "$LOG"
 else
@@ -463,6 +480,10 @@ else
     if [ "$T_MC" -ge "$_knee_mc" ]; then
         BOOST_REASON="module_thermal"
         echo "test boost check: temperature >= controller knee; max lowering is module control" >> "$LOG"
+    elif all_powersave; then
+        GOVERNOR_LOCKED=1
+        BOOST_REASON="governor_locked"
+        echo "test boost check: all CPU governors are powersave; skip TEST WALL fallback" >> "$LOG"
     else
         BOOST_REASON="system_limit"
         if [ "$ORIGINAL_WALL_C" -gt 70 ]; then
@@ -675,7 +696,11 @@ elif [ "$CROSSED" = 1 ]; then
         ADVICE="温控墙可能未生效：检查守护/权限/温控墙是否被关闭；把本报告和 WebUI 诊断数据发给开发者；可临时切回旧版线性算法对比。"
     fi
 else
-    if [ "$PEAK_C" -ge $(( WALL_C - 5 )) ]; then
+    if [ "$GOVERNOR_LOCKED" = 1 ]; then
+        VERDICT="inconclusive"
+        REASON="CPU governor 被外部锁定为 powersave，无法验证温度墙响应"
+        ADVICE="请检查 uperf/Scene 是否处于 powersave 模式或系统省电模式；可在 WebUI 摘要卡片尝试恢复 governor。本模块没有修改 governor，也没有把测试墙降到 70℃。"
+    elif [ "$PEAK_C" -ge $(( WALL_C - 5 )) ]; then
         VERDICT="pass"
         REASON="15 秒满载峰值 ${PEAK_C}℃，未触及墙 ${WALL_C}℃；温度被控制在墙下"
         ADVICE="控制把温度压在墙内，未发生越墙。"

@@ -484,6 +484,10 @@
     </div>
     <div class="freq-row" id="freqRow"></div>
     <div class="sysnote" id="sysNote"></div>
+    <div class="mode-warn" id="governorWarn">
+      <div id="governorWarnText">检测到 CPU governor 为 powersave：CPU 被锁在最低频。这通常来自其他性能模块（如 uperf/Scene）的 powersave 模式或系统省电模式，不是本模块的温度墙。</div>
+      <button class="btn-ghost" id="repairGovBtn" type="button" style="margin-top:8px">恢复到正常 governor</button>
+    </div>
   </section>
 
   <section class="glass card" id="wallCard">
@@ -679,7 +683,7 @@
       <button class="btn-ghost" id="testStop" type="button" style="display:none">停止测试</button>
       <button class="btn-ghost" id="copyTest" type="button">复制报告</button>
     </div>
-    <div class="note" style="margin-top:8px">固定满载 15 秒，可随时停止；中途停止也会保留已采集的数据和结果。测试会临时提升频率上限；若多次采样仍被系统锁频，测试墙会临时降到 70℃。测试结束自动恢复用户设置。</div>
+    <div class="note" style="margin-top:8px">固定满载 15 秒，可随时停止；中途停止也会保留已采集的数据和结果。测试会临时提升频率上限；只有系统锁频且不是 governor 被锁死时，测试墙才会临时降到 70℃。测试结束自动恢复用户设置。</div>
   </section>
 
   <details class="glass" id="zonesDetails">
@@ -907,6 +911,7 @@
   var startupLoop = false;
   var boostOn = false;
   var boostBusy = false;
+  var govBusy = false;
   var wallBusy = false;
   var algoBusy = false;
   var testRunning = false;
@@ -1451,6 +1456,31 @@
       stateBadge.disabled = false;
       manualEnableBtn.disabled = false;
       toast('启用失败: ' + (err && err.message ? err.message : '命令错误'));
+      refresh();
+    });
+  });
+
+  var repairGovBtn = $('repairGovBtn');
+  if (repairGovBtn) repairGovBtn.addEventListener('click', function(){
+    if (govBusy) return;
+    govBusy = true;
+    repairGovBtn.disabled = true;
+    ctl('repair-governor', 8000).then(function(out){
+      govBusy = false;
+      repairGovBtn.disabled = false;
+      var r = null;
+      try { r = JSON.parse(String(out).trim()); } catch(e) {}
+      if (r && r.ok) {
+        toast('已恢复 ' + r.changed + ' 个集群的 governor：' + (r.governor || 'normal'));
+        setTimeout(refresh, 300);
+      } else {
+        toast('governor 修复失败；请检查 uperf/Scene 的 powersave 模式或系统省电模式');
+        refresh();
+      }
+    }, function(err){
+      govBusy = false;
+      repairGovBtn.disabled = false;
+      toast('修复失败: ' + (err && err.message ? err.message : '命令错误'));
       refresh();
     });
   });
@@ -2213,6 +2243,17 @@
     warn.textContent = msg;
     warn.classList.toggle('show', !!msg);
 
+    var govLocked = Number(d.governor_locked) === 1;
+    var govWarn = $('governorWarn');
+    if (govWarn) govWarn.classList.toggle('show', govLocked);
+    if (govLocked) {
+      var _gl = (d.preflight && d.preflight.unexpected_limiters) ? String(d.preflight.unexpected_limiters) : '';
+      var _gh = (_gl.indexOf('uperf') >= 0) ? '检测到 uperf 已启用：请把 uperf/Scene 切到 balance 或 performance，或停用它。' : '请检查其他性能模块或系统省电模式。';
+      $('governorWarnText').textContent = '检测到 CPU governor 为 ' + (d.governor || 'powersave') +
+        '，CPU 被锁在最低频。这通常来自其他性能模块（如 uperf/Scene）的 powersave 模式或系统省电模式，' +
+        '不是本模块的温度墙。' + _gh;
+    }
+
     var clusters = d.clusters || [];
     renderClusters(clusters);
     var maxList = [];
@@ -2231,7 +2272,7 @@
     } else if (wallOff) {
       sysNote = '本模块已停止调节；系统 cooling / msm_performance 及安全墙仍会独立生效。';
     } else if (Number(d.test_boost) === 1) {
-      sysNote = '烤机测试自动提速中；测试结束自动恢复。若系统锁频，测试墙会临时降到 70℃。';
+      sysNote = '烤机测试自动提速中；测试结束自动恢复。若系统锁频且非 governor 锁死，测试墙可能临时降到 70℃。';
     } else if (boostOn) {
       sysNote = '高性能模式：请求各集群最高频率；温度墙仍会降频；系统 cooling / msm_performance 仍会独立限频。';
     } else if (sensor && Number(d.cool) === 1) {
@@ -2242,6 +2283,9 @@
         if (Number(clusters[ci].max) < Number(clusters[ci].ceil)) clipped = true;
       }
       if (clipped) sysNote = '有效 max 低于本模块请求：系统 cooling / msm_performance 等独立限制正在生效，本模块不会覆盖。';
+    }
+    if (govLocked) {
+      sysNote = 'CPU governor 被外部锁定为 ' + (d.governor || 'powersave') + '；' + (sysNote || '');
     }
     $('sysNote').textContent = sysNote;
 
