@@ -2,6 +2,8 @@
 
 > 开发者：**Deepseek V4.1Flash, quark**
 >
+> 本项目采用 **GPL-3.0** 许可证，完整文本见仓库根目录的 `LICENSE`。
+>
 > 模块 id 保持 `thermal_wall_95`，用于从 4.x 直接覆盖升级；显示名称已改为
 > **用户态 CPU 温控墙**。它是一个用户态读 CPU 结温、写各集群
 > `scaling_max_freq` 的温控墙，不改内核 trip、冷却设备、governor、min 频率或
