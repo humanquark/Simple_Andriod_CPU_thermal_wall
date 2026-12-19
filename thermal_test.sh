@@ -186,7 +186,7 @@ read_temp_max() {
 
 read_u() {
     local v=""
-    [ -f "$1" ] && IFS= read -r v < "$1" 2>/dev/null
+    IFS= read -r v < "$1" 2>/dev/null
     is_uint "$v" || return 1
     OUT_U=$v
     return 0
@@ -287,11 +287,12 @@ fi
 
 # 初始 max 快照；系统可能已经在限频
 ALREADY_MIN=0
-if read_u "$SYS/devices/system/cpu/cpu0/cpufreq/scaling_max_freq"; then MAX0=$OUT_U; fi
-if read_u "$SYS/devices/system/cpu/cpu6/cpufreq/scaling_max_freq"; then MAX6=$OUT_U; fi
-if read_u "$SYS/devices/system/cpu/cpu0/cpufreq/scaling_min_freq"; then MIN0=$OUT_U; fi
-if read_u "$SYS/devices/system/cpu/cpu6/cpufreq/scaling_min_freq"; then MIN6=$OUT_U; fi
-if [ "$MAX0" -le "$MIN0" ] && [ "$MAX6" -le "$MIN6" ]; then ALREADY_MIN=1; fi
+_got=0
+if read_u "$SYS/devices/system/cpu/cpu0/cpufreq/scaling_max_freq"; then MAX0=$OUT_U; _got=$(( _got + 1 )); fi
+if read_u "$SYS/devices/system/cpu/cpu6/cpufreq/scaling_max_freq"; then MAX6=$OUT_U; _got=$(( _got + 1 )); fi
+if read_u "$SYS/devices/system/cpu/cpu0/cpufreq/scaling_min_freq"; then MIN0=$OUT_U; _got=$(( _got + 1 )); fi
+if read_u "$SYS/devices/system/cpu/cpu6/cpufreq/scaling_min_freq"; then MIN6=$OUT_U; _got=$(( _got + 1 )); fi
+if [ "$_got" -eq 4 ] && [ "$MAX0" -le "$MIN0" ] && [ "$MAX6" -le "$MIN6" ]; then ALREADY_MIN=1; fi
 DAEMON_OK=1
 
 echo "test started: wall=$WALL_C target=$TARGET_C algo=$ALGO start=${START_C}C" >> "$LOG"
@@ -339,11 +340,11 @@ while :; do
         PEAK_C=$(( PEAK_MC / 1000 ))
     fi
 
-    _ok=0
-    read_u "$SYS/devices/system/cpu/cpu0/cpufreq/scaling_max_freq" && MAX0=$OUT_U && _ok=1
-    read_u "$SYS/devices/system/cpu/cpu6/cpufreq/scaling_max_freq" && MAX6=$OUT_U && _ok=1
-    read_u "$SYS/devices/system/cpu/cpu0/cpufreq/scaling_min_freq" && MIN0=$OUT_U && _ok=1
-    read_u "$SYS/devices/system/cpu/cpu6/cpufreq/scaling_min_freq" && MIN6=$OUT_U && _ok=1
+    _ok=1
+    if read_u "$SYS/devices/system/cpu/cpu0/cpufreq/scaling_max_freq"; then MAX0=$OUT_U; else _ok=0; fi
+    if read_u "$SYS/devices/system/cpu/cpu6/cpufreq/scaling_max_freq"; then MAX6=$OUT_U; else _ok=0; fi
+    if read_u "$SYS/devices/system/cpu/cpu0/cpufreq/scaling_min_freq"; then MIN0=$OUT_U; else _ok=0; fi
+    if read_u "$SYS/devices/system/cpu/cpu6/cpufreq/scaling_min_freq"; then MIN6=$OUT_U; else _ok=0; fi
 
     if [ "$STOPPED" = 0 ] && [ "$T_MC" -ge "$SAFETY_MC" ]; then
         SAFETY_ABORT=1
