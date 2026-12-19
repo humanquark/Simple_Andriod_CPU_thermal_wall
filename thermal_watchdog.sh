@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# userspace thermal wall watchdog v0.5.0-pre8
+# userspace thermal wall watchdog v0.5.0-pre9
 # 看护 thermal_daemon.sh：守护退出/被杀后自动重启。
 
 PATH=/system/bin:/system/xbin:/vendor/bin:/odm/bin:$PATH
@@ -80,7 +80,7 @@ run_preflight() {
         *) safe=0 ;;
     esac
     if [ -z "$out" ]; then
-        out='{"version":"0.5.0-pre8","safe":0,"reason":"preflight_failed"}'
+        out='{"version":"0.5.0-pre9","safe":0,"reason":"preflight_failed"}'
         safe=0
     fi
     if [ -n "$out" ]; then
@@ -121,7 +121,7 @@ trap 'cleanup' EXIT
 trap 'exit 0' TERM INT HUP
 
 echo $$ > "$WDPID" 2>/dev/null
-log_now "watchdog started (v0.5.0-pre8) pid=$$"
+log_now "watchdog started (v0.5.0-pre9) pid=$$"
 
 # 预检只读 sysfs。未知温区/未知 cooling/已有外部限频时，先放一个墙关闭
 # 标记，让守护仍可启动做诊断，但不会在开机阶段写频率；用户可在 WebUI

@@ -4,8 +4,10 @@
 许可证：GPL-3.0（见 `LICENSE`）
 
 通过用户态读取 CPU 结温、写入各集群 `scaling_max_freq` 来控制温度。模块 id 为
-`thermal_wall_95`。不修改内核 trip、冷却设备、governor、`scaling_min_freq` 或
-vendor 文件。
+`thermal_wall_95`。正常控温不修改内核 trip、冷却设备、governor、
+`scaling_min_freq` 或 vendor 文件；只有在全部集群被外部锁为 `powersave` 且
+开启自动修复开关时，才会修复 governor，并在 `scaling_min_freq == scaling_max_freq`
+（被锁在固定频率）时把它们恢复到 cpuinfo 范围。
 
 ## 功能
 
@@ -36,13 +38,17 @@ vendor 文件。
   组件才会进入安全模式，未预料项显示在 WebUI 红字折叠区。
 - 守护/看门狗会识别 `disable` 和 `remove` 标记：管理器停用模块、或卸载后等待
   重启期间，也会立刻停止控制并释放频率，不需要等重启。
-- 安装 pre8 时若发现旧模块仍在运行、存在待移除标记或残留 `test_wall`，会自动
+- 安装时若发现旧模块仍在运行、存在待移除标记或残留 `test_wall`，会自动
   停止旧进程、清理临时测试墙、卸载旧内核限频模块并把本模块的 max 请求还回去；
   只处理明确证据，不删除其他模块，也不修改系统 trip/cooling。
 - 检测所有 CPU 集群的 `scaling_governor`：如果全部为 `powersave`，WebUI 会明确
   提示 CPU 被外部性能模块（常见于 uperf/Scene 的 powersave 模式）或系统省电模式
   锁在最低频，并提供“恢复到正常 governor”按钮。该操作只改被锁为 powersave 的
   集群，正常 governor 不会被覆盖。
+- pre9 默认开启“自动修复 powersave governor”：守护检测到全部集群都是
+  `powersave` 时，最多尝试 3 次恢复正常 governor；若 min=max 被锁在固定频率，
+  同时恢复到 cpuinfo 的 min/max 范围。安装和卸载路径也会做同样修复，避免卸载后
+  仍被锁在最低频。该功能可在 WebUI 关闭（写入 `no_auto_gov` 标记）。
 - `cpu_therm` 等厂商加权/虚拟温区会优先作为 vendor 回退，不会和明确的
   `cpu-*` 物理温区混用；有物理 CPU 温区时不会被它阻断。
 - 内置烤机自检、看门狗、亮/暗主题、诊断数据和组件信息。
@@ -186,8 +192,10 @@ https://github.com/humanquark/Simple_Andriod_CPU_thermal_wall
 启动循环记录。还会卸载旧版 4.0.0 可能仍在运行的 `thermal_wall.ko`（它使用
 freq_qos，旧卸载脚本没有 rmmod），并删除旧 `post-fs-data.sh`、`kernel/`、
 `web_server.sh` 等遗留文件。系统自身 cooling 等更低上限仍由内核保留，不会被抬高。
+如果卸载时全部集群 governor 都是 `powersave`，`uninstall.sh` 也会先恢复到可用
+governor，并在 min=max 被锁定时恢复 min/max，避免模块移除后仍停在最低频。
 
-管理器“卸载”通常先写 `remove` 标记、下次重启才真正删除目录。pre8 的守护和
+管理器“卸载”通常先写 `remove` 标记、下次重启才真正删除目录。pre8/pre9 的守护和
 看门狗会检查 `disable` / `remove`，看到标记就立即停止自身控制、释放 max 并清理
 临时测试墙，因此不会出现“点了卸载但温度墙还停在 70℃”的情况。`uninstall.sh`
 即使没有被立即执行，也会在模块真正移除时补齐清理。

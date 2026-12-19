@@ -63,7 +63,11 @@ CPU 频率通过标准 `cpufreq` 接口控制，CPU 结温从 `/sys/class/therma
   按钮；烤机遇到该状态不再把测试墙降到 70℃。
 - 0.5.0-pre8 写入容错：scaling_max 写入失败时只在该次写入 chmod 后重试，
   避免系统重置节点权限后整轮控制全部 Permission denied；开机预检去掉 ps 扫描，
-  看门狗超时提高到 20 秒并在空输出时重试一次，避免早期启动误判 preflight_failed。
+  看门狗超时提高到 15 秒并在空输出时重试一次，避免早期启动误判 preflight_failed。
+- 0.5.0-pre9 governor 自愈：守护检测到全部集群 `powersave` 时最多尝试 3 次恢复
+  可用 governor；若 `scaling_min_freq == scaling_max_freq` 被锁在固定频率，
+  同时恢复到 cpuinfo 的 min/max 范围。安装和卸载路径也会做同样修复。
+  WebUI 提供自动修复开关（默认开启，写入 `no_auto_gov` 可关闭）。
 - 机型表中的平台来自 OnePlusOSS 对应内核源码；具体地区型号以实际内核接口为准。
 
 如果设备使用的是这些 SoC 但工作异常，请先查看 WebUI 的“温控组件与参数”和

@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# userspace thermal wall uninstall v0.5.0-pre8
+# userspace thermal wall uninstall v0.5.0-pre9
 # 目标：清理本模块和旧版本留下的一切运行状态，恢复所有 cpufreq policy 的
 # scaling_max_freq 到 cpuinfo_max_freq，并把节点权限恢复为系统默认 0444。
 #
@@ -82,6 +82,14 @@ if grep -q '^thermal_wall ' /proc/modules 2>/dev/null || [ -d /sys/module/therma
     if grep -q '^thermal_wall ' /proc/modules 2>/dev/null || [ -d /sys/module/thermal_wall ]; then
         /system/bin/rmmod thermal_wall 2>/dev/null
     fi
+fi
+
+# 1c) 如果全部 governor 被外部锁成 powersave，卸载时也顺手恢复，避免模块
+# 移除后 CPU 仍固定在最低频。只修复 powersave 集群。
+tw_discover_clusters
+tw_validate_clusters
+if tw_all_powersave; then
+    tw_repair_governor
 fi
 
 # 2) 无条件恢复所有 policy 的 scaling_max_freq（旧版本遗留、wall_off 遗留都清）

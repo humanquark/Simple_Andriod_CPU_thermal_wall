@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# thermal_lib.sh v0.5.0-pre8 — daemon / ctl / self-test 共用的硬件发现代码
+# thermal_lib.sh v0.5.0-pre9 — daemon / ctl / self-test 共用的硬件发现代码
 #
 # 目标：不再写死 cpu0/cpu6 与两簇。按内核实际暴露的 cpufreq policy 发现
 # 1..4 个 CPU 集群（欧加真常见 2/3/4 簇），按实际 thermal_zone 类型发现
@@ -486,4 +486,73 @@ tw_read_kernel_trip_c() {
         return 0
     fi
     return 1
+}
+
+# 所有已发现集群的 governor 都是 powersave 时返回 0。
+tw_all_powersave() {
+    local _i=0 _node _gov
+    [ "${CL_COUNT:-0}" -gt 0 ] || return 1
+    while [ "$_i" -lt "$CL_COUNT" ]; do
+        eval "_node=\$CL_NODE_$_i"
+        _gov=""
+        IFS= read -r _gov < "$_node/scaling_governor" 2>/dev/null
+        [ "$_gov" = "powersave" ] || return 1
+        _i=$(( _i + 1 ))
+    done
+    return 0
+}
+
+# 修复被外部锁为 powersave 的 governor。只处理 gov=powersave 的集群；
+# 如果该集群 scaling_min_freq == scaling_max_freq（被锁在固定频率），
+# 同时把 min/max 恢复到 cpuinfo 范围，避免只换 governor 而频率仍不动。
+# 输出：OUT_GOV_CHANGED、OUT_GOV_MIN、OUT_GOV_MAX、OUT_GOV_NAME。
+tw_repair_governor() {
+    local _i=0 _node _gov _avail _pick _min _max _imin _imax _g
+    OUT_GOV_CHANGED=0; OUT_GOV_MIN=0; OUT_GOV_MAX=0; OUT_GOV_NAME=""
+    while [ "$_i" -lt "${CL_COUNT:-0}" ]; do
+        eval "_node=\$CL_NODE_$_i"
+        eval "_imin=\$CL_MIN_$_i"
+        eval "_imax=\$CL_MAX_$_i"
+        _gov=""; _avail=""; _pick=""; _min=""; _max=""
+        IFS= read -r _gov < "$_node/scaling_governor" 2>/dev/null
+        if [ "$_gov" = "powersave" ]; then
+            IFS= read -r _avail < "$_node/scaling_available_governors" 2>/dev/null
+            if [ -n "$_avail" ]; then
+                for _g in walt schedutil ondemand interactive conservative performance; do
+                    case " $_avail " in
+                        *" $_g "*) _pick=$_g; break ;;
+                    esac
+                done
+            else
+                _pick="walt"
+            fi
+            if [ -n "$_pick" ]; then
+                IFS= read -r _min < "$_node/scaling_min_freq" 2>/dev/null
+                IFS= read -r _max < "$_node/scaling_max_freq" 2>/dev/null
+                if tw_is_uint "$_min" && tw_is_uint "$_max" && [ "$_min" = "$_max" ] &&
+                   tw_is_uint "$_imin" && tw_is_uint "$_imax" && [ "$_imin" -gt 0 ] && [ "$_imax" -gt 0 ]; then
+                    if [ "$_min" -gt "$_imin" ]; then
+                        chmod 644 "$_node/scaling_min_freq" 2>/dev/null
+                        echo "$_imin" > "$_node/scaling_min_freq" 2>/dev/null
+                        OUT_GOV_MIN=$(( OUT_GOV_MIN + 1 ))
+                    fi
+                    if [ "$_max" -lt "$_imax" ]; then
+                        chmod 644 "$_node/scaling_max_freq" 2>/dev/null
+                        echo "$_imax" > "$_node/scaling_max_freq" 2>/dev/null
+                        OUT_GOV_MAX=$(( OUT_GOV_MAX + 1 ))
+                    fi
+                fi
+                chmod 644 "$_node/scaling_governor" 2>/dev/null
+                echo "$_pick" > "$_node/scaling_governor" 2>/dev/null
+                IFS= read -r _gov < "$_node/scaling_governor" 2>/dev/null
+                if [ "$_gov" = "$_pick" ]; then
+                    OUT_GOV_CHANGED=$(( OUT_GOV_CHANGED + 1 ))
+                    OUT_GOV_NAME=$_pick
+                fi
+            fi
+        fi
+        _i=$(( _i + 1 ))
+    done
+    [ "$OUT_GOV_CHANGED" -gt 0 ] || return 1
+    return 0
 }

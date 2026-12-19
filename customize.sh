@@ -3,14 +3,14 @@
 ui_print ""
 ui_print "  ╔════════════════════════════════════════╗"
 ui_print "  ║    用户态 CPU 温控墙 (Simple_Andriod_CPU_thermal_wall)     ║"
-ui_print "  ║   v0.5.0-pre8 PID 温控 + KSU WebUI          ║"
+ui_print "  ║   v0.5.0-pre9 PID 温控 + KSU WebUI          ║"
 ui_print "  ╚════════════════════════════════════════╝"
 ui_print ""
 ui_print "  - 机制: 用户态读 CPU 结温 + 写各集群 scaling_max_freq"
 ui_print "  - 所有 Android 设备可安全安装；未识别温控逻辑时默认不启用温控墙"
 ui_print "  - 已验证/适配 OnePlus/OPPO/realme 骁龙 8 Gen1 及以上平台"
 ui_print "  - 自动发现 1-4 个 CPU 集群与 CPU 结温区（含 Redmi Note 12 Turbo / SM7475）"
-ui_print "  - 新 PID·AIMD：平滑默认参数与硬墙回差；近墙 100ms 采样"
+ui_print "  - 新 PID·AIMD：平滑默认参数与硬墙回差；近墙 100ms 采样；自动修复被外部锁死的 powersave governor"
 ui_print "  - WebUI 可调 PID 高级参数、查询频率和降频强度/时间"
 ui_print "  - 顶部状态徽章可关闭本模块温控墙；高性能模式只抬上限、墙继续生效"
 ui_print "  - 系统 cooling 等独立上限由内核叠加，不会被覆盖"
@@ -67,6 +67,11 @@ if [ -d "$MODPATH" ]; then
     SYS=${TW_SYS:-/sys}
     if [ -f "$MODPATH/thermal_lib.sh" ]; then
       . "$MODPATH/thermal_lib.sh"
+      tw_discover_clusters
+      tw_validate_clusters
+      if tw_all_powersave; then
+        tw_repair_governor
+      fi
       tw_release_all_max
     fi
     ui_print "  - 已释放旧版本留下的 scaling_max 请求"

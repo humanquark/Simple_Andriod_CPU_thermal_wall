@@ -548,6 +548,16 @@
       </label>
     </div>
     <div class="mode-warn" id="boostWarn">已开启：请求各集群最高频率，温度墙仍按温度降频；系统 cooling、msm_performance 等独立上限仍会叠加。</div>
+    <div class="mode-row" style="margin-top:12px">
+      <div>
+        <div class="card-title" style="font-size:13.5px">自动修复 powersave governor</div>
+        <div class="card-sub">检测到全部 CPU 被外部锁成 powersave 时，尝试恢复可用 governor 和频率范围；最多尝试 3 次，不删除其他模块。</div>
+      </div>
+      <label class="switch" aria-label="自动修复 powersave governor">
+        <input type="checkbox" id="autoGovSwitch">
+        <span class="track"></span>
+      </label>
+    </div>
     <div class="algo-row">
       <div class="algo-title">控制算法</div>
       <div class="algo-controls">
@@ -893,12 +903,12 @@
   var targetC = 89;
   var kneeC = 83;
   var intervalMs = 1000;
-  var strength = 50;
-  var timeMs = 0;
-  var kp = 120;
-  var ki = 60;
-  var kd = 60;
-  var floor = 600;
+  var strength = 35;
+  var timeMs = 250;
+  var kp = 90;
+  var ki = 30;
+  var kd = 40;
+  var floor = 700;
   var savedInterval = 1000;
   var savedPid = {margin:6, kneeMargin:6, target:89, knee:83, kp:90, ki:30, kd:40, floor:700, strength:35, time:250};
   var intervalBusy = false;
@@ -911,6 +921,8 @@
   var startupLoop = false;
   var boostOn = false;
   var boostBusy = false;
+  var autoGovOn = true;
+  var autoGovBusy = false;
   var govBusy = false;
   var wallBusy = false;
   var algoBusy = false;
@@ -1389,6 +1401,33 @@
     }, function(err){
       boostBusy = false;
       boostSwitch.checked = !want;
+      toast('设置失败: ' + (err && err.message ? err.message : '命令错误'));
+      refresh();
+    });
+  });
+
+  var autoGovSwitch = $('autoGovSwitch');
+  autoGovSwitch.addEventListener('change', function(){
+    if (autoGovBusy) return;
+    var want = autoGovSwitch.checked;
+    autoGovBusy = true;
+    ctl('set-autogov ' + (want ? 'on' : 'off'), 8000).then(function(out){
+      autoGovBusy = false;
+      var r = null;
+      try { r = JSON.parse(String(out).trim()); } catch(e) {}
+      if (r && r.ok) {
+        autoGovOn = (Number(r.auto_gov) === 1);
+        autoGovSwitch.checked = autoGovOn;
+        toast(autoGovOn ? '已开启 powersave governor 自动修复' : '已关闭 powersave governor 自动修复');
+        setTimeout(refresh, 250);
+      } else {
+        autoGovSwitch.checked = !want;
+        toast('设置失败' + (r && r.err ? ': ' + r.err : ''));
+        refresh();
+      }
+    }, function(err){
+      autoGovBusy = false;
+      autoGovSwitch.checked = !want;
       toast('设置失败: ' + (err && err.message ? err.message : '命令错误'));
       refresh();
     });
@@ -2183,6 +2222,11 @@
       var _bs = $('boostSwitch');
       if (_bs) _bs.checked = boostOn;
     }
+    if (!autoGovBusy) {
+      autoGovOn = (d.auto_gov === undefined) ? true : (Number(d.auto_gov) === 1);
+      var _ags = $('autoGovSwitch');
+      if (_ags) _ags.checked = autoGovOn;
+    }
     $('boostWarn').classList.toggle('show', boostOn && !wallOff);
     renderAlgo();
 
@@ -2249,6 +2293,7 @@
     if (govLocked) {
       var _gl = (d.preflight && d.preflight.unexpected_limiters) ? String(d.preflight.unexpected_limiters) : '';
       var _gh = (_gl.indexOf('uperf') >= 0) ? '检测到 uperf 已启用：请把 uperf/Scene 切到 balance 或 performance，或停用它。' : '请检查其他性能模块或系统省电模式。';
+      if (autoGovOn) _gh = '自动修复已开启：守护会在检测到 powersave 时尝试恢复，最多 3 次。' + _gh;
       $('governorWarnText').textContent = '检测到 CPU governor 为 ' + (d.governor || 'powersave') +
         '，CPU 被锁在最低频。这通常来自其他性能模块（如 uperf/Scene）的 powersave 模式或系统省电模式，' +
         '不是本模块的温度墙。' + _gh;

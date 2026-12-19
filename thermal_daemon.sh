@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 用户态 CPU 温控墙 daemon v0.5.0-pre8
+# 用户态 CPU 温控墙 daemon v0.5.0-pre9
 #
 # 设计要点：
 # - 不再写死 cpu0/cpu6。按内核实际 cpufreq policy 发现 1..4 个集群，
@@ -63,6 +63,8 @@ FAST_SLEEP=0.1
 FAST_HOLD_MS=1500
 CFG_RELOAD_MS=1000
 HARD_HYST_MC=500
+GOV_TRY_INTERVAL_MS=15000
+GOV_ATTEMPT_LIMIT=3
 
 WALL_C=95
 RELEASE_C=85
@@ -114,6 +116,9 @@ APPLIED_PM=""
 FAST_UNTIL=0
 OFF_DONE=0
 HARD_LATCH=0
+AUTO_GOV=1
+GOV_LAST_TRY_MS=-100000
+GOV_ATTEMPTS=0
 
 log_now() {
     printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" "$*" >> "$LOG" 2>/dev/null
@@ -271,6 +276,8 @@ read_algo() {
 
 # 标记文件每轮检查，保证顶部开关/性能模式能立即生效（最多一个慢轮询间隔）。
 read_markers() {
+    AUTO_GOV=1
+    [ -e "$DIR/no_auto_gov" ] && AUTO_GOV=0
     BOOST=0
     if [ -e "$BOOST_FILE" ] || [ -e "$LEGACY_UNLOCK_FILE" ]; then BOOST=1; fi
     WALL_OFF=0
@@ -627,7 +634,7 @@ while [ "$_ci" -lt "$CL_COUNT" ]; do
     _ci=$(( _ci + 1 ))
 done
 
-log_now "daemon started (v0.5.0-pre8) pid=$$ sys=$SYS clusters=$CL_COUNT sensors=$(printf '%s' "$CPU_ZONES" | wc -w) kind=$CPU_ZONE_KIND interval_ms=$INTERVAL_MS margin=$MARGIN_C knee_margin=$KNEE_MARGIN_C strength=$STRENGTH time_ms=$TIME_MS"
+log_now "daemon started (v0.5.0-pre9) pid=$$ sys=$SYS clusters=$CL_COUNT sensors=$(printf '%s' "$CPU_ZONES" | wc -w) kind=$CPU_ZONE_KIND interval_ms=$INTERVAL_MS margin=$MARGIN_C knee_margin=$KNEE_MARGIN_C strength=$STRENGTH time_ms=$TIME_MS"
 rm -f "$DAEMON_EXIT_FILE" 2>/dev/null
 
 uptime_ms
@@ -661,6 +668,20 @@ while :; do
         log_now "module disable/remove marker detected; releasing max and exiting"
         rm -f "$TEST_BOOST_FILE" "$TEST_WALL_FILE" 2>/dev/null
         exit 0
+    fi
+    # 外部性能模块/省电模式把全部集群锁成 powersave 时，按用户开关做有限次数
+    # 自愈。只在 governor 确实全部为 powersave 时动作；不覆盖正常 governor。
+    if [ "$AUTO_GOV" = 1 ] && [ "$GOV_ATTEMPTS" -lt "$GOV_ATTEMPT_LIMIT" ] && \
+       [ $(( _rel_ms - GOV_LAST_TRY_MS )) -ge "$GOV_TRY_INTERVAL_MS" ]; then
+        GOV_LAST_TRY_MS=$_rel_ms
+        if tw_all_powersave; then
+            if tw_repair_governor; then
+                log_now "auto-repaired powersave governor -> $OUT_GOV_NAME (min_restored=$OUT_GOV_MIN max_restored=$OUT_GOV_MAX)"
+            else
+                log_event "powersave governor detected but repair failed"
+            fi
+            GOV_ATTEMPTS=$(( GOV_ATTEMPTS + 1 ))
+        fi
     fi
     if [ "$CFG_LAST_MS" -lt 0 ] || [ "$FORCE_CFG" = 1 ] || [ $(( _rel_ms - CFG_LAST_MS )) -ge "$CFG_RELOAD_MS" ]; then
         load_cfg
