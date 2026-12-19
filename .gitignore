@@ -1,0 +1,23 @@
+# runtime state
+config
+ceilings
+state.json
+daemon.log
+*.pid
+restart
+unlock
+algo
+boost
+wall_off
+device.info
+zones.list
+zones.kind
+.v45
+test.json
+test.status
+test.pid
+test_load.pid
+test.log
+*.tmp
+# build output
+*.zip
