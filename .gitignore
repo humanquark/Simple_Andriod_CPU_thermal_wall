@@ -11,6 +11,7 @@ test.json
 test.status
 test.pid
 test_load.pid
+test.log
 *.tmp
 # build output
 *.zip

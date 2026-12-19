@@ -25,5 +25,6 @@ if [ -d "$MODPATH" ]; then
   chmod 0755 "$MODPATH/uninstall.sh" 2>/dev/null
 fi
 ui_print "  ✓ 安装完成，重启后生效"
+ui_print "  · 开发者: quark"
 ui_print "  ✓ 打开管理器 → 模块 → WebUI"
 ui_print ""

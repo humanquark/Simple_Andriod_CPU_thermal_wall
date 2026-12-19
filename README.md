@@ -1,118 +1,182 @@
-# OnePlus Ace 6 CPU 温控墙 95℃ — v4.1.1
+# OnePlus Ace 6 CPU 温控墙 — v4.2.0
 
-> ⚠️ 旧路线 `thermal_restore_16`（覆盖 ColorOS 16 vendor 文件）已废弃，装它会导致开机卡第二屏。
+> 开发者：**quark**（模块作者标注：DSH, quark）
+>
+> ⚠️ 旧路线 `thermal_restore_16` 已废弃：覆盖 ColorOS 16 vendor 文件会导致开机卡第二屏。
 > 若仍装有请先卸载并重启；本模块不包含任何 vendor / 内核文件覆盖。
 
-## 这版修了什么（相对 4.1.0）
+## 4.2.0 新增
 
-**真实 bug**
-1. **频率表取整导致的假“写失败”**：内核写 `scaling_max_freq` 会向下对齐到
-   `scaling_available_frequencies`（实测写 `3000000` 读回 `2918400` / `2841600`）。
-   4.1.0 用“读回值 != 目标值”判断失败，进入线性区间后会每秒误报失败。
-   4.1.1 先把目标频率对齐到频率表，再判读回。
-2. **正确理解 `scaling_max_freq` 的 QoS 聚合**：它写入的是 cpufreq policy 的一个 max
-   请求；系统 cooling、`msm_performance`、min 频都是**独立请求**，内核取最严格值。
-   4.1.1 只维护自己的请求，**不把读回的聚合值当成上限**；系统限制保留，释放后有效 max
-   自动回到我们的目标，不会卡在旧值。
-3. **传感器读失败会被当成“已降温”**：4.1.0 读不到 `cpu-*` 温度时 `maxt=0`，会立刻释放到
-   最高频。4.1.1 无有效读数时**本轮不做任何频率写操作**，并在状态里标记 `sensor:0`。
-4. **配置被当 shell 执行**：4.1.0 用 `. config` 加载配置，且 `095` 会被 `$(( ))` 当八进制。
-   4.1.1 只解析 `WALL_C / RELEASE_C / INTERVAL` 三个数字键，做范围夹取并去掉前导 0。
-5. **守护死了没人知道**：新增 `thermal_watchdog.sh`，每 5s 检查，守护退出/被杀后重启
-   （看门狗自身也有 PID 校验）。
-6. **PID 复用误判**：状态/启动/卸载都校验 `/proc/<pid>/cmdline`，不再只靠 `kill -0`。
-7. **旧 4.0.0 的 web_server 进程残留**：`service.sh` 会在开机时按完整路径清理并删除
-   `web_server.sh` / `status.json` 等旧文件。
-8. **state.json 每秒写闪存**：改为事件驱动快照（状态/目标/有效上限变化，最多 10s 一次）。
-9. **日志无限增长**：写入错误做 30s 限速，日志超过 128KB 自动截断。
-10. **卸载不严谨**：先停看门狗/守护并等待退出，再恢复 ceiling，最后把 sysfs 权限恢复为 0444。
+1. **控制引擎升级为 PID + AIMD（可切回旧版线性）**
+   - 目标温度 = `墙值 - MARGIN_C`（默认 2℃），硬墙仍在 `墙值`；
+   - P 沿用 4.1.1 的线性斜坡作为基准，I 学习“可持续频率偏差”，D 使用过滤后的
+     温度斜率提前降频；越墙立即压到最低，并把正的积分偏置乘性回退 1/8（AIMD）；
+   - 思路参考 TCP 拥塞控制 / BBR 的“估计可持续速率 + 加性探测 + 乘性回退”，
+     目标是把温度稳在墙下方、减少稳态误差和过冲；
+   - WebUI 可切换 **PID / 旧版线性**（`algo` 文件），出问题时只切算法即可回退，
+     不必整包回退。
+2. **近墙 0.2s 快轮询**
+   - 温度进入 `墙值 - 10℃` 后，守护从 `INTERVAL`（默认 1s）切到 0.2s；
+     远离墙时仍用 1s，降低常驻开销；
+   - 热循环不再每轮 `date`：改用 `/proc/uptime` 内置 read；频率表 60s 才刷新；
+     修复了 `/proc/uptime` 小数为 `08` 时被当八进制导致守护退出的 bug。
+3. **内置烤机自检**
+   - 一键短时满载，自动检查是否越墙、越墙后控制是否在 500ms 内把有效 max
+     压到最低、温度多久回到墙以下（带载/停载后）；
+   - 输出 `pass / warn / fail / inconclusive / error / cancelled` 和可复制的报告；
+   - 不生效时按情况给出诊断（解锁模式/守护退出/负载不足/散热物理限制/热控未生效），
+     并提示把报告和 WebUI 诊断发给开发者。
+4. **解锁最大频率开关**
+   - 开启：暂停本模块的温控墙，把本模块 max 请求抬到 ceiling；
+   - 关闭：自动恢复温控墙；
+   - 只能解除**本模块自己的** max 请求；内核 cooling、`msm_performance` 等独立上限
+     仍由系统生效，不能也不应关闭（系统 105℃ 安全墙同理）。
+5. **WebUI 亮/暗主题**
+   - 右上角太阳/月亮按钮切换，跟随系统初始偏好并记在 `localStorage`；
+   - 采用 Material 3 暗色变量，所有卡片/温区/代码/按钮/警告都适配。
+6. **修复“温区组件与参数”/日志为空**
+   - 根因不是脚本：同步 `ksu.exec(cmd)` 底层是 libsu 的 `fastCmd`，它只返回
+     **单行**输出；`components` 是多行且最后一行是空行，所以显示为空；`log` 只
+     剩最后一行 state JSON。
+   - 现在改用带 callback 的异步 `ksu.exec(cmd, cb)`，Kotlin 侧把 stdout 各行用
+     `\n` 拼好回调；同时也避免阻塞 WebView 的 JS 线程。
+7. **其他修复/优化**
+   - 状态/组件/日志/测试全部改异步命令；复制改成通用临时文本框，覆盖诊断和测试报告；
+   - 温区详情只在展开时渲染；测试进行中禁用解锁/算法切换，避免互相打架；
+   - 启动/卸载脚本清理自检进程、满载进程和测试文件；自检中停载/退出也会清负载；
+   - `service.sh` 仍会清理旧 4.0.0 的 `web_server.sh` 及残留状态文件；
+   - `state.json` 仍是事件快照（状态/目标/有效上限变化，最多 10s 一次），日志超
+     128KB 截断，避免闪存和日志无限增长。
 
-**WebUI**
-- 修复温区类型用 `innerHTML` 拼接的转义问题（现在全部转义）。
-- 修复“复制”在浏览器拒绝剪贴板时仍提示成功；先 `execCommand`，失败再异步 clipboard。
-- 轮询改为 3s 且页面不可见时暂停；温区列表只在展开时渲染，减少无谓刷新。
-- 温度墙范围统一为 **70~105℃**；UI 滑块上限与后端 `set` 校验一致。
-- 新增：版本号显示、看门狗状态、系统 cooling 限频提示、守护日志与 state.json 诊断。
-- 状态读取失败 3 次后显示错误提示，不再静默。
+从 4.1.1 继承的关键修复：频率表取整造成的假“写失败”、QoS 聚合语义（系统独立上限
+不被覆盖、系统释放后自动恢复）、传感器读不到时不乱写、配置安全解析/前导 0、看门狗与
+PID 存活校验、卸载等待守护退出并恢复 0444、WebUI 转义/剪贴板/轮询等。
 
-## 原理（userspace，可逆）
+## 温度控制（原理）
 
-- 内核 DT 的 CPU trip 是 105/118/120/125/135℃（ColorOS 16/17 相同），「95℃ 墙」在用户态。
-- 守护每 1s 读 `cpu-*` 结温的最高值：
-  - ≤ `release`（默认 85℃）：恢复到 ceiling（默认 `cpuinfo_max_freq`）
-  - 两者之间：线性降频
-  - ≥ `wall`（默认 95℃）：压到该簇最低可用频率
-- 只写 `cpu0` / `cpu6` 的 `scaling_max_freq`（同簇 policy 共享）；不写 `scaling_min_freq`，
-  所以系统/游戏的 min 频提升仍由 perfservice 等控制。
-- **QoS 聚合**：`scaling_max_freq` 是 policy 的一个 max 请求；`cpufreq_cooling`、
-  `cpu-cluster`、`msm_performance` 等各自也有独立请求，内核取最严格值。本模块只维护自己的
-  请求，写高写低都不会撤销系统请求；系统请求释放后有效 max 自动回到本模块目标。
-- 若有效 max 被系统独立请求压低，本模块不把它当成自己的上限；每 30s 重写一次自己的请求，
-  只用于防止同一 `scaling_max_freq` 节点的直接写入者把请求改掉。
-- 写前 `chmod 644`（OPPO 部分服务会把节点改回 0444）；不碰内核 WALT、governor、trip 或冷却设备。
-- 频率目标先对齐可用频率表；例如大核表 `384000 ... 3532800`，超大核
-  `1017600 ... 4320000`。
+- 内核 DT 的 CPU trip 是 135/105/118/120/125℃（ColorOS 16/17 相同）；「95℃ 墙」在用户态。
+- 守护每轮只读缓存的 `cpu-*` 结温区；不使用 `cpuss-*`、电池/壳温。
+- `scaling_max_freq` 是 cpufreq policy 的一个 **max QoS 请求**。系统
+  `cpufreq-cpu0/6`、`cpu-cluster0/1`、`msm_performance` 各自有独立请求，内核取最严格值。
+  模块只维护自己的请求；写低/写高都不会撤销系统请求，系统请求释放后有效 max 会自动
+  回到模块目标。每 30s 重写一次自己的请求，只用于防止同一 `scaling_max_freq` 节点的
+  直接写入者改掉它。
+- 目标频率先对齐 `scaling_available_frequencies`，比如大核 `384000 ... 3532800`、
+  超大核 `1017600 ... 4320000`。
+- 不写 `scaling_min_freq`、WALT、governor、trip、冷却设备；系统/游戏的 min 频提升仍由
+  `perfservice` 等控制。目标低于当前 min 时内核把 max 夹到 min，本模块不把它当外部上限。
+- 默认 PID 的输入：`temp`（毫摄氏度，取最高 `cpu-*` 区）；
+  `MARGIN_C`（默认 2℃）；`RELEASE_C` 是线性基准斜坡的带宽（默认 85℃）；
+  `ALGO` 文件可切 `pid/legacy`；`MARGIN_C` 在 `config` 中，改它可让目标更贴近/远离墙。
+- 硬墙：`temp >= WALL_C` 时有效 max 请求立即为最低（受 min 约束）；越墙后积分偏置乘性
+  回退，避免反复冲墙。
+- 本地合成热模型（时间常数约 5s）对比：PID 稳态约 92.6–93.0℃（目标 93℃），旧版线性
+  约 86.8℃；快速负载模型里 PID 110ms 把 max 压到最低、220ms 回墙。模型不是真机，但可
+  说明控制方向和 0.2s 快轮询的必要性。
+
+## 烤机自检（WebUI：烤机自检）
+
+- 启动：确认守护运行、未解锁、传感器有效、当前温度离墙至少 1℃；启动 `nproc` 个满载
+  循环（本地测试可用 `TW_TEST_CORES` 限制核数），加热阶段最多 15s、整体最长 30s，
+  温度墙+6℃或 103℃ 安全上限会自动停载。
+- 判定：
+  - `pass`：带载峰值未越墙（且离墙不超过 5℃），或越墙后 **500ms 内**把有效 max 压到
+    最低且带载 **500ms 内**回墙；
+  - `warn`：控制响应 500ms 内生效，但温度带载/停载后回墙较慢（散热/负载物理限制），
+    或控制生效但测试结束时仍未回墙；
+  - `fail`：越墙后 500ms 内未把有效 max 压到最低、温度超过安全上限、守护退出；
+  - `inconclusive`：负载不足，没把温度推到墙附近；
+  - `error`：解锁模式/守护未运行/传感器/预条件不满足；
+  - `cancelled`：用户停止。
+- 关键区分：**控制响应**（有效 max 降到 min）是模块的职责；**温度回墙**还受散热、环境
+  温度、负载和热惯性影响。500ms 温度回墙不达标但控制响应正常时，结果为 `warn`，不是
+  模块失效；报告里会分别列出 `control_ms`、`recover_ms`、`recover_after_stop_ms`。
+- 结果文件 `test.json`，运行状态 `test.status`，日志 `test.log`；WebUI 的“诊断数据”
+  会一起带出，方便发给开发者。
+
+## WebUI
+
+- 右上角：暗色/亮色切换（默认跟随系统，保存选择）。
+- 顶部：CPU 最高结温、两簇 max、状态徽章、系统 cooling 提示。
+- 温度墙滑块（70~105℃）；`set` 保留 `INTERVAL` 和 `MARGIN_C`。
+- 控制模式：解锁最大频率开关 + PID/旧版线性算法切换（测试中禁用）。
+- 烤机自检：开始/停止/实时温度/峰值/越墙/控制响应/回墙/结果/复制报告。
+- 温区温度（展开时刷新）、温控组件与参数（完整多行输出）、诊断数据（status + components
+  + daemon.log/state.json + test.json + test.log）。
 
 ## 系统组件冲突（实测/代码层面）
 
 - `thermal-engine-v2`、`android.hardware.thermal-service.qti`、`perfservice`、
   `vendor.qti.hardware.perf2-hal-service`、`vendor-oplus-hardware-performance-V1-service`
-  以及 `msm_performance` 都可能调 `scaling_max_freq` / min 频。这里要区分：
-  - 通过 cooling 设备或 `msm_performance` 的 max QoS 请求限频：与我们的请求独立，内核取最小，
-    本模块**不会也不能覆盖**；系统释放后自动恢复到本模块目标。
-  - 直接写同一个 `scaling_max_freq` 节点的程序：和本模块共用同一个请求，会互相覆盖；
-    本模块每 30s 重写一次自己的请求。发现 `io.washy.sm8750.tuner` 正在运行，建议先停用它
-    再判断温度墙效果（见下）。
-- 系统 `cpufreq-cpu0` / `cpufreq-cpu6` 以及 `cpu-cluster0/1` cooling 设备处于激活状态
-  （cur_state>0）时，WebUI 会提示“系统 cpufreq cooling 正在限频”。这是内核的独立限制，
-  本模块不会去抬高它。
-- `perfservice` / `msm_performance` 会临时抬高 `scaling_min_freq`。若目标频率低于 min，
-  内核会把 max 夹到 min；本模块不会把这种夹取值写回成自己的请求，min 回落后会自动回到
-  本模块目标。
-- 当前 `uperf`、`encore` 模块都是禁用（`disable`）状态，不冲突；若以后启用，它们可能和本模块
-  直接写同一个 `scaling_max_freq`，建议只留一个温控类模块。
-- **动态 trip 观察**：检查时发现 16 个 `cpu-*` 温区里有 10 个的 `trip_point_0_temp` 被改成
-  `92℃`（原 DT 是 135℃，hyst 也被改成 55℃），而且是在运行中变化的。这**不是本模块写的**
-  （本模块不写 trip）。可能是第三方调校程序（现场运行着 `io.washy.sm8750.tuner`）或早先
-  实验残留；重启后会恢复成 DT 值。重启后如果又出现，请先停用该调校 App 再对比。
-  4.1.1 的“温控组件与参数”会列出 trip，并在 trip0 低于温度墙时给出 [!] 提示。
-- 安全模式/三键开机：模块不加载，恢复系统默认；卸载脚本会恢复 ceiling。
+  以及 `msm_performance`：可能通过 cooling 设备或独立 max QoS 请求限频。内核取最严格值，
+  本模块不会覆盖；系统释放后自动恢复。
+- 系统 `cpufreq-cpu0/6`、`cpu-cluster0/1` cooling 激活时 WebUI 会提示；这是内核的独立
+  限制，本模块不去抬高。
+- `perfservice`/`msm_performance` 抬高 `scaling_min_freq` 时，max 会被夹到 min；4.2.0 的
+  PID 不把这种夹取写回成自己的请求。
+- 直接写同一个 `scaling_max_freq` 节点的第三方调校程序会和本模块互相覆盖；检查时看到
+  `io.washy.sm8750.tuner` 正在运行，并发现 16 个 `cpu-*` 温区里有 10 个的 trip0 被
+  改成 92℃/hyst55（ColorOS 16 DT 原始是 135/105/118/120/125，不是本模块写的）。
+  建议先停用该调校 App 再对比效果；重启后如果 92℃ 还在，就是它在持续写入。
+  4.2.0 的“温控组件与参数”现在能完整显示这些 trip 和 [!] 告警。
+- 当前 `uperf`、`encore` 模块处于禁用（`disable`）状态；若启用，它们可能和本模块争
+  同一个 `scaling_max_freq`，建议只留一个温控类模块。
+- 旧 4.0.0 的 `web_server.sh` 残留进程由 `service.sh` 开机时停掉并清理。
+- **解锁模式不能绕过系统 cooling/msm_performance 的限制**，这是安全设计；解锁只暂停本
+  模块自己的温控墙。系统 105℃ 安全墙仍在。
 
-## 安装 / WebUI
+## 安装 / 升级
 
-1. 管理器里直接升级安装 4.1.1（从 4.0.0 或 4.1.0 均可，不用先卸载）；如果装过 `thermal_restore_16` 先卸载它。
+1. 管理器里直接升级安装 4.2.0（从 4.0.0/4.1.0/4.1.1 均可）。如果装过
+   `thermal_restore_16` 先卸载它；Download 里旧的 `thermal_restore_16.zip` 也不要再装。
 2. 重启。
 3. 管理器 → 模块 → CPU 温控墙 95℃ → **WebUI**。
-4. 页面：
-   - 当前 cpu-* 最高结温、两簇 max、状态徽章
-   - 滑块调整温度墙（70~105℃，释放阈值自动 = 墙值 − 10）
-   - 温区温度（默认折叠，展开才刷新）
-   - 温控组件与参数（冷却设备/CPU trip/cpufreq/相关进程/告警）
-   - 诊断数据：status + components + 最近 60 行守护日志 + state.json，可复制
+4. 建议先跑一次“烤机自检”，再根据报告判断；解锁/算法切换在“控制模式”。
 
-## 文件
+## 配置与文件
 
 | 文件 | 说明 |
 |---|---|
-| `thermal_daemon.sh` | 温控守护（1s 采样、频率表对齐、只维护自己的 max 请求） |
-| `thermal_watchdog.sh` | 看护守护并自动重启（新增） |
-| `thermal_ctl.sh` | WebUI 调用：`status` / `set <wall>` / `components` / `log` |
-| `webroot/index.html` | KSU WebUI 页面 |
-| `service.sh` | 开机启动看门狗，清理旧进程/旧文件 |
-| `uninstall.sh` | 停全部进程、恢复 ceiling、恢复权限、清理状态 |
+| `config` | `WALL_C`（默认 95，70~105）、`RELEASE_C`（默认 85，< 墙）、`INTERVAL`（默认 1，1~10）、`MARGIN_C`（PID 目标余量，默认 2，1~10） |
+| `algo` | `pid`（默认）或 `legacy`；WebUI 算法按钮会写它 |
+| `unlock` | 文件存在即“解锁本模块 max”；WebUI 开关会创建/删除 |
+| `ceilings` | `SILVER_CEIL` / `PRIME_CEIL`（默认取 `cpuinfo_max_freq`） |
+| `state.json` | 事件快照（temp/wall/state/target/max/algo/bias 等；非实时，实时看 WebUI） |
+| `daemon.log` / `test.log` | 守护/看门狗日志、烤机日志 |
+| `test.json` / `test.status` | 上次/当前烤机结果与状态 |
+| `thermal_test.sh` | 烤机自检脚本（由 WebUI 调用，不参与日常温控） |
 
-## 配置
+## Git 版本管理与回退
 
-- `config`：`WALL_C`（默认 95，范围 70~105）、`RELEASE_C`（默认 85，>=40 且 < 墙）、
-  `INTERVAL`（默认 1，范围 1~10）。WebUI 滑块会原子更新该文件，守护下一轮生效。
-- `ceilings`：`SILVER_CEIL` / `PRIME_CEIL`（默认取 `cpuinfo_max_freq`，可手工修改；
-  解析时会夹到 `[cpuinfo_min, cpuinfo_max]`）。
-- 日志：`daemon.log`；`state.json` 是事件快照（不代表实时温度，实时数据请看 WebUI）。
-- 95℃ 对应的是 `cpu-*` 结温，不是电池/壳温；如果和你用 Scene 等看到的温度不一致，
-  是传感器口径不同。
+工作区仓库：`/root/workspace/thermal-wall`。
+
+- `v4.1.1`：改造前基线标签（当前实现的完整快照）。
+- `v4.2.0`：最终标签。
+- 功能按提交拆分，可单独 `git revert <commit>` 或 `git checkout v4.1.1 -- <file>`：
+  - `e851fb6` fix(webui)：异步 exec，修复 components/log 多行截断
+  - `880aa79` feat(webui)：亮/暗主题
+  - `e4a2a29` perf(daemon)：近墙 0.2s 快轮询 + 去热路径 fork
+  - `0db9f8f` feat(control)：PID/AIMD + 旧版可切换
+  - `5946494` feat(control)：解锁最大频率 + 算法 UI
+  - `741a2df` feat(test)：内置烤机自检
+  - 版本/文档/quark 署名：本提交（`v4.2.0`）
+- 查看：`git log --oneline --decorate`、`git diff v4.1.1..v4.2.0`。
+- 多个功能改同一文件（如 daemon/ctl/WebUI）时，`git revert` 可能需要解决冲突；
+  也可以按文件回到某个标签，或让开发者只回退指定提交。
 
 ## 卸载 / 还原
 
-管理器卸载，或运行 `uninstall.sh`：停看门狗/守护 → 恢复 max 到 ceiling → 把
-`scaling_max_freq` 权限恢复为 0444 → 清理 pid/state/log。若卸载时系统正在主动限频，
-建议再重启一次让系统重新接管。
+管理器卸载，或运行 `uninstall.sh`：停看门狗/守护/自检和满载进程 → 恢复 max 到
+ceiling → 把 `scaling_max_freq` 权限恢复 0444 → 清理 state/log/test/unlock/algo。
+若卸载时系统正在主动限频，建议再重启一次让系统重新接管。
+
+## 已知限制
+
+- 设备专用：写 `cpu0`/`cpu6` 的 policy，依赖 Ace 6 的 6+2 簇、`cpu-*` 结温和
+  `scaling_available_frequencies`；换机不要直接套用。
+- 墙值是 `cpu-*` 结温，不是电池/壳温；和 Scene 等看到的数字口径可能不同。
+- 解锁/系统的冷却限制关系见上；不能解除系统安全墙。
+- PID 参数固定为保守默认（`MARGIN_C` 可调）；如遇特殊负载振荡可切旧版线性。
+- 烤机自检是短时验证，结果受环境/散热影响；`warn` 不等于模块没生效，请结合
+  `control_ms` / `recover_ms` 和报告判断。
+- 旧的 `thermal_restore_16.zip` 仍在 Download 时不要误装。
