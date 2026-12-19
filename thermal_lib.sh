@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# thermal_lib.sh v0.5.1-pre1 — daemon / ctl / self-test 共用的硬件发现代码
+# thermal_lib.sh v0.5.1-pre2 — daemon / ctl / self-test 共用的硬件发现代码
 #
 # 目标：不再写死 cpu0/cpu6 与两簇。按内核实际暴露的 cpufreq policy 发现
 # 1..4 个 CPU 集群（欧加真常见 2/3/4 簇），按实际 thermal_zone 类型发现
@@ -571,13 +571,21 @@ tw_read_cpu_temp() {
     return 0
 }
 
-# 读取 CPU 温区里“真正会由内核参与降频”的最低 trip（优先 passive）。
-# 跳过 critical/reset 等安全/重启 trip；无 passive 时回退到非 critical trip。
-# 输出 OUT_TRIP_C（整数℃）和 OUT_TRIP_KIND=passive|other。
+# 读取 CPU 温区里“真正会由内核参与降频”的最低 passive trip。
+# 规则：
+# - 只看已发现的物理 CPU 温区（CPU_ZONES）；
+# - 读取 trip_point_N_temp 和对应的 trip_point_N_type；
+# - 跳过 critical / reset / hot / shutdown 等安全阈值；
+# - 只接受 passive 类型，避免把 125C passive 安全点或 critical 误当成降频点；
+# - 50~130C 之外的读数视为无效；
+# - 无 passive 时返回 1，调用方应显示 unknown 而不是猜测。
+# 输出 OUT_TRIP_C（整数℃）、OUT_TRIP_KIND=passive|none、OUT_TRIP_ZONE、OUT_TRIP_INDEX。
 tw_read_kernel_trip_c() {
-    local _f _z _tf _v _best_p="" _best_o="" _c _tty _lt
+    local _f _z _tf _v _best="" _bestz="" _besti="" _c _tty _lt _idx
     OUT_TRIP_C=0
     OUT_TRIP_KIND=none
+    OUT_TRIP_ZONE=""
+    OUT_TRIP_INDEX=""
     for _f in $CPU_ZONES; do
         _z=${_f%/temp}
         for _tf in "$_z"/trip_point_*_temp; do
@@ -586,25 +594,31 @@ tw_read_kernel_trip_c() {
             IFS= read -r _v < "$_tf" 2>/dev/null
             tw_to_mc "$_v" || continue
             _c=$(( OUT_MC / 1000 ))
+            [ "$_c" -ge 50 ] && [ "$_c" -le 130 ] || continue
             _tty=""
             IFS= read -r _tty < "${_tf%_temp}_type" 2>/dev/null
             tw_lower "$_tty"; _lt=$OUT_LOWER
             case "$_lt" in
-                *crit*|*reset*|*shutdown*) continue ;;
                 passive|*passive*)
-                    if [ -z "$_best_p" ] || [ "$_c" -lt "$_best_p" ]; then _best_p=$_c; fi
                     ;;
                 *)
-                    if [ -z "$_best_o" ] || [ "$_c" -lt "$_best_o" ]; then _best_o=$_c; fi
-                    ;;
+                    continue ;;
             esac
+            _idx=${_tf##*trip_point_}
+            _idx=${_idx%_temp}
+            if [ -z "$_best" ] || [ "$_c" -lt "$_best" ]; then
+                _best=$_c
+                _bestz=${_z##*/thermal_zone}
+                _besti=$_idx
+            fi
         done
     done
-    if [ -n "$_best_p" ]; then
-        OUT_TRIP_C=$_best_p; OUT_TRIP_KIND=passive; return 0
-    fi
-    if [ -n "$_best_o" ]; then
-        OUT_TRIP_C=$_best_o; OUT_TRIP_KIND=other; return 0
+    if [ -n "$_best" ]; then
+        OUT_TRIP_C=$_best
+        OUT_TRIP_KIND=passive
+        OUT_TRIP_ZONE=$_bestz
+        OUT_TRIP_INDEX=$_besti
+        return 0
     fi
     return 1
 }

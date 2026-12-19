@@ -3,7 +3,7 @@
 ui_print ""
 ui_print "  ╔════════════════════════════════════════╗"
 ui_print "  ║    用户态 CPU 温控墙 (Simple_Andriod_CPU_thermal_wall)     ║"
-ui_print "  ║   v0.5.1-pre1 PID 温控 + KSU WebUI          ║"
+ui_print "  ║   v0.5.1-pre2 PID 温控 + KSU WebUI          ║"
 ui_print "  ╚════════════════════════════════════════╝"
 ui_print ""
 ui_print "  - 机制: 用户态读 CPU 结温 + 写各集群 scaling_max_freq"

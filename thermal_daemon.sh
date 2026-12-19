@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 用户态 CPU 温控墙 daemon v0.5.1-pre1
+# 用户态 CPU 温控墙 daemon v0.5.1-pre2
 #
 # 设计要点：
 # - 不再写死 cpu0/cpu6。按内核实际 cpufreq policy 发现 1..4 个集群，
@@ -66,6 +66,7 @@ HARD_HYST_MC=500
 GOV_TRY_INTERVAL_MS=15000
 GOV_ATTEMPT_LIMIT=3
 WRITE_BACKOFF_SEC=10
+BOOST_REASSERT_MS=5000
 
 WALL_C=95
 RELEASE_C=85
@@ -85,6 +86,7 @@ WALL_OFF=0
 CFG_LAST_MS=-1000000
 FORCE_CFG=0
 TEST_BOOST=0
+TEST_MODE=0
 TEST_WALL=0
 RUN_WALL=95
 RUN_RELEASE=85
@@ -121,6 +123,7 @@ AUTO_GOV=1
 GOV_LAST_TRY_MS=-100000
 GOV_ATTEMPTS=0
 WRITE_BACKOFF_UNTIL=0
+BOOST_LAST_REASSERT_MS=-100000
 
 log_now() {
     printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" "$*" >> "$LOG" 2>/dev/null
@@ -285,7 +288,13 @@ read_markers() {
     WALL_OFF=0
     if [ -e "$WALL_OFF_FILE" ]; then WALL_OFF=1; fi
     TEST_BOOST=0
-    if [ -e "$TEST_BOOST_FILE" ]; then TEST_BOOST=1; fi
+    TEST_MODE=0
+    if [ -e "$TEST_BOOST_FILE" ]; then
+        TEST_BOOST=1
+        local _tm=""
+        IFS= read -r _tm < "$TEST_BOOST_FILE" 2>/dev/null
+        [ "$_tm" = "independent" ] && TEST_MODE=1
+    fi
     TEST_WALL=0
     if [ -e "$TEST_WALL_FILE" ]; then
         local _tw=""
@@ -303,6 +312,7 @@ read_markers() {
            ! grep -aq -- "thermal_test.sh" "/proc/$_tp/cmdline" 2>/dev/null; then
             rm -f "$TEST_BOOST_FILE" "$TEST_WALL_FILE" 2>/dev/null
             TEST_BOOST=0
+            TEST_MODE=0
             TEST_WALL=0
             log_now "stale test markers cleared (test process not running)"
         fi
@@ -488,6 +498,14 @@ apply_cluster() {
     elif [ "$cur" -lt "$target" ]; then
         if [ "$TEST_BOOST" = 1 ] || [ $(( now - lastts )) -ge "$REASSERT_SEC" ]; then write=1; fi
     fi
+    # 高性能模式开启时，每 5 秒强制覆盖一次硬件最高上限请求；只在 cur 低于最高值时写，
+    # 避免与系统 cooling 的更低值死循环，但能重新提交本模块的 min/max 请求。
+    if [ "$BOOST" = 1 ] && [ "$WALL_OFF" = 0 ] && [ "$TEST_BOOST" = 0 ]; then
+        if [ $(( now * 1000 - BOOST_LAST_REASSERT_MS )) -ge "$BOOST_REASSERT_MS" ]; then
+            if [ "$cur" -le "$target" ]; then write=1; fi
+            BOOST_LAST_REASSERT_MS=$(( now * 1000 ))
+        fi
+    fi
 
     if [ "$write" = 1 ]; then
         # 写入失败后退避，避免权限/SELinux 长期拒绝时每轮都重试并刷爆日志。
@@ -509,6 +527,9 @@ apply_cluster() {
             fi
         fi
         WRITE_BACKOFF_UNTIL=0
+        if [ "$BOOST" = 1 ] && [ "$WALL_OFF" = 0 ] && [ "$TEST_BOOST" = 0 ]; then
+            BOOST_LAST_REASSERT_MS=$(( now * 1000 ))
+        fi
         new=""
         IFS= read -r new < "$node/scaling_max_freq" 2>/dev/null
         lastreq=$target
@@ -647,7 +668,7 @@ while [ "$_ci" -lt "$CL_COUNT" ]; do
     _ci=$(( _ci + 1 ))
 done
 
-log_now "daemon started (v0.5.1-pre1) pid=$$ sys=$SYS clusters=$CL_COUNT sensors=$(printf '%s' "$CPU_ZONES" | wc -w) kind=$CPU_ZONE_KIND interval_ms=$INTERVAL_MS margin=$MARGIN_C knee_margin=$KNEE_MARGIN_C strength=$STRENGTH time_ms=$TIME_MS"
+log_now "daemon started (v0.5.1-pre2) pid=$$ sys=$SYS clusters=$CL_COUNT sensors=$(printf '%s' "$CPU_ZONES" | wc -w) kind=$CPU_ZONE_KIND interval_ms=$INTERVAL_MS margin=$MARGIN_C knee_margin=$KNEE_MARGIN_C strength=$STRENGTH time_ms=$TIME_MS"
 rm -f "$DAEMON_EXIT_FILE" 2>/dev/null
 
 uptime_ms
@@ -728,6 +749,7 @@ while :; do
         FAST_UNTIL=0
         OFF_DONE=0
         HARD_LATCH=0
+        BOOST_LAST_REASSERT_MS=-100000
         ALGO_PREV=$ALGO
         CTRL_SIG_PREV=$_sig
         log_now "control reset: algo=$ALGO wall=$RUN_WALL release=$RUN_RELEASE margin=$MARGIN_C knee_margin=$KNEE_MARGIN_C strength=$STRENGTH time_ms=$TIME_MS kp=$KP ki=$KI kd=$KD floor=$FLOOR boost=$BOOST_EFF wall_off=$WALL_OFF clusters=$CL_COUNT"
@@ -784,6 +806,35 @@ while :; do
             done
         fi
         _state="off"
+    elif [ "$_valid" = 1 ] && [ "$TEST_MODE" = 1 ]; then
+        # 烤机自检独立模式：不运行 PID、不使用 PID 参数，仅按测试墙做简单的
+        # 越墙压到 min / 回墙释放保护，保证测试可以真正测到墙响应。
+        _tc=$_maxt
+        _test_ceil=0
+        if [ "$_maxt" -ge "$RUN_WALL" ]; then _test_ceil=1; fi
+        i=0
+        while [ "$i" -lt "$CL_COUNT" ]; do
+            eval "_node=\$CL_NODE_$i"
+            eval "_max=\$CL_MAX_$i"
+            eval "_min=\$CL_MIN_$i"
+            eval "_tbl=\$CL_TBL_$i"
+            if [ "$_test_ceil" = 1 ]; then _t0=$_min; else _t0=$_max; fi
+            if [ -n "$_tbl" ] && [ "$_test_ceil" = 0 ]; then resolve_freq "$_t0" "$_tbl" "$_min"; _t0=$OUT_F; fi
+            eval "TGT_$i=\$_t0"
+            eval "_lastreq=\$REQ$i"
+            eval "_lastts=\$REQ_TS$i"
+            apply_cluster "$_node" "$_t0" "$_lastreq" "$_lastts" "$_now"
+            eval "REQ$i=\$OUT_REQ"
+            eval "REQ_TS$i=\$OUT_TS"
+            i=$(( i + 1 ))
+        done
+        if [ "$_tc" -ge "$RUN_WALL" ]; then
+            _state="throttling"
+        elif [ "$_tc" -gt "$RUN_RELEASE" ]; then
+            _state="moderate"
+        else
+            _state="released"
+        fi
     elif [ "$_valid" = 1 ]; then
         _tc=$_maxt
         if [ "$ALGO" = "pid" ]; then
@@ -877,8 +928,8 @@ while :; do
         if [ "$_state" != "$PREV_STATE" ] || [ $(( _now - STATE_TS )) -ge 10 ]; then
             _epoch=$(date +%s 2>/dev/null)
             case "$_epoch" in ''|*[!0-9]*) _epoch=0 ;; esac
-            printf '{"ts":%s,"temp":%s,"wall":%s,"wall_config":%s,"test_wall":%s,"release":%s,"margin":%s,"knee_margin":%s,"strength":%s,"time_ms":%s,"kp":%s,"ki":%s,"kd":%s,"floor":%s,"interval_ms":%s,"algo":"%s","boost":%s,"test_boost":%s,"off":%s,"bias":%s,"slope":%s,"state":"%s","sensor":%s,"clusters":%s,"target":[%s],"max":[%s]}\n' \
-                "$_epoch" "${_maxt:-0}" "$RUN_WALL" "$WALL_C" "$TEST_WALL" "$RUN_RELEASE" "$MARGIN_C" "$KNEE_MARGIN_C" "$STRENGTH" "$TIME_MS" "$KP" "$KI" "$KD" "$FLOOR" "$INTERVAL_MS" "$ALGO" "$BOOST_EFF" "$TEST_BOOST" "$WALL_OFF" \
+            printf '{"ts":%s,"temp":%s,"wall":%s,"wall_config":%s,"test_wall":%s,"release":%s,"margin":%s,"knee_margin":%s,"strength":%s,"time_ms":%s,"kp":%s,"ki":%s,"kd":%s,"floor":%s,"interval_ms":%s,"algo":"%s","boost":%s,"test_boost":%s,"test_mode":%s,"off":%s,"bias":%s,"slope":%s,"state":"%s","sensor":%s,"clusters":%s,"target":[%s],"max":[%s]}\n' \
+                "$_epoch" "${_maxt:-0}" "$RUN_WALL" "$WALL_C" "$TEST_WALL" "$RUN_RELEASE" "$MARGIN_C" "$KNEE_MARGIN_C" "$STRENGTH" "$TIME_MS" "$KP" "$KI" "$KD" "$FLOOR" "$INTERVAL_MS" "$ALGO" "$BOOST_EFF" "$TEST_BOOST" "$TEST_MODE" "$WALL_OFF" \
                 "$BIAS" "$SLOPE_F" "$_state" "$_valid" "$CL_COUNT" "$_tgts" "$_maxs" > "$STATE.tmp" 2>/dev/null && \
                 mv -f "$STATE.tmp" "$STATE" 2>/dev/null
             STATE_TS=$_now

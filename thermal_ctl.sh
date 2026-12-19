@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 用户态 CPU 温控墙 ctl v0.5.1-pre1 — WebUI 调用的查询/设置脚本
+# 用户态 CPU 温控墙 ctl v0.5.1-pre2 — WebUI 调用的查询/设置脚本
 # 用法:
 #   status | set <wall> | set-algo <pid|legacy> | set-boost <on|off>
 #   set-interval <ms> | set-pid <target|knee|kp|ki|kd|floor|strength|time> <value>
@@ -100,6 +100,9 @@ PROP_BUILD_FINGERPRINT="unknown"
 PROP_BOOT_HARDWARE="unknown"
 PROP_BOOT_SKU="unknown"
 PROP_VENDOR_INCREMENTAL="unknown"
+KERNEL_TRIP_KIND="none"
+KERNEL_TRIP_ZONE=""
+KERNEL_TRIP_INDEX=""
 KERNEL_VER="unknown"
 KERNEL_CMD="unknown"
 PREFLIGHT_SAFE=0
@@ -699,6 +702,16 @@ tw_discover_clusters
 tw_validate_clusters
 tw_load_ceilings "$CEIL_FILE"
 load_cpu_zones
+kernel_trip=0
+KERNEL_TRIP_KIND="none"
+KERNEL_TRIP_ZONE=""
+KERNEL_TRIP_INDEX=""
+if tw_read_kernel_trip_c 2>/dev/null; then
+    kernel_trip=$OUT_TRIP_C
+    KERNEL_TRIP_KIND=$OUT_TRIP_KIND
+    KERNEL_TRIP_ZONE=$OUT_TRIP_ZONE
+    KERNEL_TRIP_INDEX=$OUT_TRIP_INDEX
+fi
 
 case "$1" in
 status)
@@ -767,7 +780,15 @@ status)
     cool=0
     cooling_limited && cool=1
     kernel_trip=0
-    tw_read_kernel_trip_c 2>/dev/null && kernel_trip=$OUT_TRIP_C
+    KERNEL_TRIP_KIND="none"
+    KERNEL_TRIP_ZONE=""
+    KERNEL_TRIP_INDEX=""
+    if tw_read_kernel_trip_c 2>/dev/null; then
+        kernel_trip=$OUT_TRIP_C
+        KERNEL_TRIP_KIND=$OUT_TRIP_KIND
+        KERNEL_TRIP_ZONE=$OUT_TRIP_ZONE
+        KERNEL_TRIP_INDEX=$OUT_TRIP_INDEX
+    fi
 
     cjson=""
     _gov_first=""
@@ -842,8 +863,8 @@ status)
     [ "$WATCHDOG_LOOP" = 1 ] && _loop=1
     _state_out="$state"
     if [ "$WALL_OFF" = 1 ] && [ "$_manual" = 0 ] && [ "$_user_off" = 0 ]; then _state_out="manual"; fi
-    printf '{"ts":%s,"version":"%s","wall":%s,"wall_min":%s,"wall_max":%s,"release":%s,"interval":%s,"interval_ms":%s,"strength":%s,"time_ms":%s,"kp":%s,"ki":%s,"kd":%s,"floor":%s,"algo":"%s","margin":%s,"target":%s,"knee":%s,"knee_margin":%s,"test_boost":%s,"test_wall":%s,"effective_wall":%s,"effective_target":%s,"boost":%s,"wall_off":%s,"manual_enabled":%s,"off_reason":"%s","user_off":%s,"preflight":{"safe":%s,"reason":"%s","detail":"%s","ts":%s,"profile":"%s","unexpected_zones":"%s","unexpected_cooling":"%s","unexpected_limiters":"%s","warnings":"%s"},"startup_loop":%s,"daemon_exit":"%s","external_thermal":%s,"cpu_limit_detected":%s,"daemon":%s,"watchdog":%s,"sensor":%s,"sensor_kind":"%s","cool":%s,"cpu_temp":%s,"kernel_trip_c":%s,"state":"%s","governor":"%s","governor_locked":%s,"auto_gov":%s,"device":{"soc":"%s","model":"%s","vendor":"%s","brand":"%s"},"props":{"soc":"%s","manufacturer":"%s","brand":"%s","model":"%s","incremental":"%s"},"clusters":[%s],"zones":[%s]}\n' \
-        "$now" "$VER" "$WALL_C" "$MIN_WALL" "$MAX_WALL" "$RELEASE_C" "$INTERVAL" "$INTERVAL_MS" "$STRENGTH" "$TIME_MS" "$KP" "$KI" "$KD" "$FLOOR" "$ALGO" "$MARGIN_C" "$TARGET_C" "$KNEE_C" "$KNEE_MARGIN_C" "$TEST_BOOST" "$TEST_WALL" "$_eff_wall" "$_eff_target" "$BOOST" "$WALL_OFF" "$_manual" "$_off_reason" "$_user_off" "$PREFLIGHT_SAFE" "$PREFLIGHT_REASON" "$PREFLIGHT_DETAIL" "$LAST_PREFLIGHT" "$PREFLIGHT_PROFILE" "$PREFLIGHT_UNEXPECTED_ZONES" "$PREFLIGHT_UNEXPECTED_COOLING" "$PREFLIGHT_UNEXPECTED_LIMITERS" "$PREFLIGHT_WARNINGS" "$_loop" "$DAEMON_EXIT_REASON" "$PROC_EXTERNAL" "$CUR_OVER_REQUEST" "$daemon" "$wd" "$_valid" "$CPU_ZONE_KIND" "$cool" "$tc" "$kernel_trip" "$_state_out" "$_gov_first" "$_gov_lock" "$_auto_gov" "$DEV_SOC" "$DEV_MODEL" "$DEV_VENDOR" "$DEV_BRAND" "$PROP_SOC" "$PROP_MANUFACTURER" "$PROP_BRAND" "$PROP_MODEL" "$PROP_INCREMENTAL" "$cjson" "$zjson"
+    printf '{"ts":%s,"version":"%s","wall":%s,"wall_min":%s,"wall_max":%s,"release":%s,"interval":%s,"interval_ms":%s,"strength":%s,"time_ms":%s,"kp":%s,"ki":%s,"kd":%s,"floor":%s,"algo":"%s","margin":%s,"target":%s,"knee":%s,"knee_margin":%s,"test_boost":%s,"test_wall":%s,"effective_wall":%s,"effective_target":%s,"boost":%s,"wall_off":%s,"manual_enabled":%s,"off_reason":"%s","user_off":%s,"preflight":{"safe":%s,"reason":"%s","detail":"%s","ts":%s,"profile":"%s","unexpected_zones":"%s","unexpected_cooling":"%s","unexpected_limiters":"%s","warnings":"%s"},"startup_loop":%s,"daemon_exit":"%s","external_thermal":%s,"cpu_limit_detected":%s,"daemon":%s,"watchdog":%s,"sensor":%s,"sensor_kind":"%s","cool":%s,"cpu_temp":%s,"kernel_trip_c":%s,"kernel_trip_kind":"%s","kernel_trip_zone":"%s","kernel_trip_index":"%s","state":"%s","governor":"%s","governor_locked":%s,"auto_gov":%s,"device":{"soc":"%s","model":"%s","vendor":"%s","brand":"%s"},"props":{"soc":"%s","manufacturer":"%s","brand":"%s","model":"%s","incremental":"%s"},"clusters":[%s],"zones":[%s]}\n' \
+        "$now" "$VER" "$WALL_C" "$MIN_WALL" "$MAX_WALL" "$RELEASE_C" "$INTERVAL" "$INTERVAL_MS" "$STRENGTH" "$TIME_MS" "$KP" "$KI" "$KD" "$FLOOR" "$ALGO" "$MARGIN_C" "$TARGET_C" "$KNEE_C" "$KNEE_MARGIN_C" "$TEST_BOOST" "$TEST_WALL" "$_eff_wall" "$_eff_target" "$BOOST" "$WALL_OFF" "$_manual" "$_off_reason" "$_user_off" "$PREFLIGHT_SAFE" "$PREFLIGHT_REASON" "$PREFLIGHT_DETAIL" "$LAST_PREFLIGHT" "$PREFLIGHT_PROFILE" "$PREFLIGHT_UNEXPECTED_ZONES" "$PREFLIGHT_UNEXPECTED_COOLING" "$PREFLIGHT_UNEXPECTED_LIMITERS" "$PREFLIGHT_WARNINGS" "$_loop" "$DAEMON_EXIT_REASON" "$PROC_EXTERNAL" "$CUR_OVER_REQUEST" "$daemon" "$wd" "$_valid" "$CPU_ZONE_KIND" "$cool" "$tc" "$kernel_trip" "$KERNEL_TRIP_KIND" "$KERNEL_TRIP_ZONE" "$KERNEL_TRIP_INDEX" "$_state_out" "$_gov_first" "$_gov_lock" "$_auto_gov" "$DEV_SOC" "$DEV_MODEL" "$DEV_VENDOR" "$DEV_BRAND" "$PROP_SOC" "$PROP_MANUFACTURER" "$PROP_BRAND" "$PROP_MODEL" "$PROP_INCREMENTAL" "$cjson" "$zjson"
     ;;
 
 set)
@@ -1323,13 +1344,26 @@ components)
             IFS= read -r _tty < "${tp%_temp}_type" 2>/dev/null
             if to_c "$_val"; then
                 echo "  trip$_idx=${OUT_C}C type=${_tty:-?}"
-                if [ "$_idx" = 0 ] && [ "$OUT_C" -lt "$WALL_C" ]; then
-                    _lows=$(( _lows + 1 ))
-                    [ -z "$_lowex" ] && _lowex="$ty=${OUT_C}C"
-                fi
+                tw_lower "$_tty"
+                case "$OUT_LOWER" in
+                    passive|*passive*)
+                        if [ "$OUT_C" -lt "$WALL_C" ]; then
+                            _lows=$(( _lows + 1 ))
+                            [ -z "$_lowex" ] && _lowex="$ty=${OUT_C}C"
+                        fi
+                        ;;
+                esac
             fi
         done
     done
+    echo
+
+    echo "=== kernel trip (selected) ==="
+    if [ "$KERNEL_TRIP_KIND" != "none" ]; then
+        echo "kernel_trip_c=$kernel_trip kind=$KERNEL_TRIP_KIND zone=thermal_zone$KERNEL_TRIP_ZONE trip$KERNEL_TRIP_INDEX (passive only; critical/reset ignored)"
+    else
+        echo "kernel_trip_c=0 kind=none (no passive trip found; critical/reset ignored)"
+    fi
     echo
 
     echo "=== thermal related modules ==="
@@ -1388,7 +1422,7 @@ components)
         _alert=1
     fi
     if [ "$_lows" -gt 0 ]; then
-        echo "[!] $_lows 个 CPU 温区 trip0 低于温度墙 ${WALL_C}C（例：$_lowex）。可能由系统或第三方调校程序动态写入，可能导致比本模块更早的限频。"
+        echo "[!] $_lows 个 CPU passive trip 低于温度墙 ${WALL_C}C（例：$_lowex）。可能由系统或第三方调校程序动态写入；critical/reset trip 不计入。"
         _alert=1
     fi
     if [ -n "$_cpu_cool" ]; then

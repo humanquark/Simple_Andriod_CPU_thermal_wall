@@ -98,6 +98,15 @@
     --chart-pred:#C7A4FF;
   }
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body,.glass,.card,.badge,.btn,.btn-ghost,.seg-btn,.track,.range-scale,input,textarea,pre{
+    transition:background-color .28s ease,color .28s ease,border-color .28s ease,box-shadow .28s ease,opacity .28s ease;
+  }
+  html.theme-anim,html.theme-anim * {
+    transition:background-color .28s ease,color .28s ease,border-color .28s ease,box-shadow .28s ease,opacity .28s ease;
+  }
+  @media (prefers-reduced-motion: reduce){
+    html.theme-anim,html.theme-anim *{transition:none !important}
+  }
   button{font:inherit;-webkit-appearance:none;appearance:none}
   button:focus{outline:none}
   button:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
@@ -144,8 +153,9 @@
   }
   /* header */
   .header{display:flex;align-items:center;gap:12px;padding:16px 18px}
-  .header .title{flex:1;min-width:0}
-  .header .title h1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .header .title{flex:1;min-width:0;overflow:hidden}
+  .header .title h1{white-space:normal;overflow:visible;line-height:1.25}
+  .header .ver{font-size:10.5px;color:var(--primary);margin-top:3px;font-weight:600;letter-spacing:.2px}
   .logo{
     width:46px;height:46px;border-radius:16px;
     display:flex;align-items:center;justify-content:center;font-size:24px;
@@ -153,7 +163,7 @@
     box-shadow:inset 0 1px 0 rgba(255,255,255,.25);
   }
   .header h1{font-size:18px;margin:0;font-weight:600;letter-spacing:.2px}
-  .header .sub{font-size:11.5px;color:var(--outline);margin-top:2px}
+  .header .sub{font-size:11.5px;color:var(--outline);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .badge{
     margin-left:0;
     flex:0 0 auto;
@@ -273,7 +283,7 @@
     content:'';position:absolute;width:24px;height:24px;left:3px;top:3px;border-radius:50%;
     background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.3);transition:transform .2s;
   }
-  .switch input:checked + .track{background:var(--error)}
+  .switch input:checked + .track{background:var(--primary)}
   .switch input:checked + .track:before{transform:translateX(20px)}
   .switch input:disabled + .track:before{opacity:.7}
   .switch input:focus-visible + .track{outline:2px solid var(--primary);outline-offset:2px}
@@ -297,7 +307,7 @@
   .test-metric{background:var(--cell-bg);border:1px solid var(--cell-border);border-radius:12px;padding:8px 10px}
   .test-metric .k{font-size:10.5px;color:var(--outline)}
   .test-metric .v{font-size:13px;font-weight:600;margin-top:2px;font-variant-numeric:tabular-nums}
-  .test-chart{position:relative;margin-top:12px;padding:10px 8px 4px;border-radius:16px;background:var(--panel-bg);border:1px solid var(--panel-border)}
+  .test-chart{position:relative;margin-top:12px;padding:12px 10px 6px;border-radius:16px;background:var(--panel-bg);border:1px solid var(--panel-border)}
   .chart-legend{display:flex;flex-wrap:wrap;gap:6px 12px;padding:0 2px 4px;font-size:10.5px;color:var(--outline)}
   .chart-legend span{display:inline-flex;align-items:center;white-space:nowrap}
   .chart-legend i{display:inline-block;width:15px;height:0;border-top:2px solid currentColor;margin-right:5px;vertical-align:middle}
@@ -307,7 +317,7 @@
   .chart-legend .lg-trip{color:var(--chart-trip)}
   .chart-legend .lg-pred{color:var(--chart-pred)}
   .chart-legend .lg-wall i,.chart-legend .lg-trip i,.chart-legend .lg-pred i{border-top-style:dashed}
-  .chart-svg{display:block;width:100%;height:auto;touch-action:pan-y}
+  .chart-svg{display:block;width:100%;height:auto;max-height:360px;touch-action:pan-y}
   .chart-empty{position:absolute;left:0;right:0;top:52%;text-align:center;font-size:11px;color:var(--outline);pointer-events:none;display:none}
   .chart-empty.show{display:block}
   .chart-svg .axis{stroke:var(--cell-border);stroke-width:1}
@@ -463,6 +473,7 @@
     <div class="title">
       <h1>用户态 CPU 温控墙</h1>
       <div class="sub" id="subtitle">用户态 · userspace 温控</div>
+      <div class="ver" id="versionTag"></div>
     </div>
     <button class="badge" id="stateBadge" type="button" title="点击关闭 / 打开本模块温控墙" aria-label="关闭本模块温控墙">读取中</button>
     <button class="icon-btn" id="themeBtn" type="button" aria-label="切换到暗色主题" title="切换暗色 / 亮色主题">
@@ -575,36 +586,9 @@
       </div>
       <div class="card-sub" style="text-align:center">PID·AIMD 更贴近墙温；旧版线性可回退对比</div>
     </div>
-    <div class="note" style="margin-top:12px">高性能模式只把本模块自己的 max 请求抬到硬件上限，温控墙不会关闭；内核 cooling、msm_performance 等独立上限由系统保留。要关闭本模块温控墙，请点顶部状态徽章。</div>
-  </section>
-
-  <section class="glass card" id="tuningCard">
-    <div class="card-title" style="margin-bottom:12px">采样</div>
-
-    <div class="tune-block">
-      <div class="tune-head">
-        <div>
-          <div class="card-title" style="font-size:13.5px">温度查询频率</div>
-          <div class="card-sub">设置每次查询间隔（ms）；数值越小查询越频繁</div>
-        </div>
-        <label class="num-field">
-          <input type="number" id="intervalInput" min="50" max="2000" step="50" value="1000" inputmode="numeric" aria-label="温度查询间隔（毫秒）">
-          <span>ms</span>
-        </label>
-      </div>
-      <input type="range" id="intervalSlider" min="50" max="2000" step="50" value="1000" aria-label="温度查询间隔">
-      <div class="range-scale">
-        <span>50 ms</span>
-        <span id="intervalHint">1.0 s / 次</span>
-        <span>2000 ms</span>
-      </div>
-      <div class="note">常规轮询间隔。接近温度墙或主频较高时会自动提速到 100ms；如果当前间隔本身更短，则保持更快的设置。50ms 会增加 CPU 查询开销。</div>
-    </div>
-  </section>
-
-  <details class="glass pid-details" id="pidDetails">
+        <details class="glass pid-details" id="pidDetails" style="margin-top:12px;padding:0">
     <summary>
-      <span>PID 高级参数<span class="sub">目标、增益、强度与时间</span></span>
+      <span>PID 高级参数<span class="sub">P/I/D、基准、强度、时间</span></span>
       <span class="chev" aria-hidden="true"></span>
     </summary>
     <div class="inner">
@@ -675,6 +659,34 @@
     </div>
   </details>
 
+    <div class="note" style="margin-top:12px">高性能模式只把本模块自己的 max 请求抬到硬件上限，温控墙不会关闭；内核 cooling、msm_performance 等独立上限由系统保留。要关闭本模块温控墙，请点顶部状态徽章。</div>
+  </section>
+
+  <section class="glass card" id="tuningCard">
+    <div class="card-title" style="margin-bottom:12px">采样</div>
+
+    <div class="tune-block">
+      <div class="tune-head">
+        <div>
+          <div class="card-title" style="font-size:13.5px">温度查询频率</div>
+          <div class="card-sub">设置每次查询间隔（ms）；数值越小查询越频繁</div>
+        </div>
+        <label class="num-field">
+          <input type="number" id="intervalInput" min="50" max="2000" step="50" value="1000" inputmode="numeric" aria-label="温度查询间隔（毫秒）">
+          <span>ms</span>
+        </label>
+      </div>
+      <input type="range" id="intervalSlider" min="50" max="2000" step="50" value="1000" aria-label="温度查询间隔">
+      <div class="range-scale">
+        <span>50 ms</span>
+        <span id="intervalHint">1.0 s / 次</span>
+        <span>2000 ms</span>
+      </div>
+      <div class="note">常规轮询间隔。接近温度墙或主频较高时会自动提速到 100ms；如果当前间隔本身更短，则保持更快的设置。50ms 会增加 CPU 查询开销。</div>
+    </div>
+  </section>
+
+
   <section class="glass card" id="testCard">
     <div class="card-head">
       <div>
@@ -691,7 +703,7 @@
     </div>
     <div class="test-chart" id="testChartWrap">
       <div class="chart-legend" id="testChartLegend"></div>
-      <svg id="testChart" class="chart-svg" viewBox="0 0 360 210" preserveAspectRatio="xMidYMid meet" role="img" aria-label="烤机温度与主频曲线"></svg>
+      <svg id="testChart" class="chart-svg" viewBox="0 0 400 270" preserveAspectRatio="xMidYMid meet" role="img" aria-label="烤机温度与主频曲线"></svg>
       <div class="chart-empty" id="testChartEmpty">烤机后显示温度与主频曲线；上方设置会联动墙线与预测</div>
     </div>
     <div class="test-result" id="testResult"></div>
@@ -712,16 +724,6 @@
     </div>
   </details>
 
-  <details class="glass" id="compDetails">
-    <summary>
-      <span>温控组件与参数（诊断）</span>
-      <span class="chev" aria-hidden="true"></span>
-    </summary>
-    <div class="inner">
-      <pre id="compText">展开加载…</pre>
-    </div>
-  </details>
-
   <details class="glass" id="diagDetails">
     <summary>
       <span>诊断数据（复制给开发者）</span>
@@ -733,7 +735,7 @@
         <button class="btn-ghost" id="refreshDiag">刷新诊断</button>
         <button class="btn-ghost" id="copyDiag">复制</button>
       </div>
-      <div class="note" style="margin-top:8px">包含当前状态 JSON、温控组件与最近守护日志。</div>
+      <div class="note" style="margin-top:8px">已合并：设备/预检/状态/温控组件/CPU 区间 trip/cooling/cpufreq/日志/负载与残留进程。</div>
     </div>
   </details>
 
@@ -750,6 +752,7 @@
   var btn = document.getElementById('themeBtn');
   var meta = document.getElementById('metaTheme');
   function apply(dark){
+    root.classList.add('theme-anim');
     if (dark) root.classList.add('dark');
     else root.classList.remove('dark');
     if (btn) {
@@ -757,6 +760,7 @@
       btn.title = dark ? '切换到亮色主题' : '切换到暗色主题';
     }
     if (meta) meta.setAttribute('content', dark ? '#141218' : '#F7F2FA');
+    setTimeout(function(){ root.classList.remove('theme-anim'); }, 320);
   }
   var saved = null;
   try { saved = window.localStorage.getItem('tw_theme'); } catch(e) {}
@@ -1363,6 +1367,7 @@
     var pd = $('pidDetails');
     if (!pd || algo === 'legacy' || testRunning) return;
     pd.open = !pd.open;
+    pidToggleBtn.textContent = pd.open ? '收起设置' : '高级设置';
   });
 
   function applyWall(v){
@@ -2113,7 +2118,7 @@
     var fTop = Math.max(fmax, maxSampleFreq, 1) / 1000000 * 1.06;
     var tLo = 20, tHi = Math.max(110, Math.ceil((Math.max(maxTemp, wall, trip, 100) + 4) / 10) * 10);
     var xMax = Math.max(4, Math.ceil(maxT + 0.5));
-    var W = 360, H = 210, L = 34, R = 42, T = 12, B = 24;
+    var W = 400, H = 270, L = 42, R = 54, T = 20, B = 34;
     var pw = W - L - R, ph = H - T - B;
     function X(t){ return L + Math.max(0, Math.min(xMax, t)) / xMax * pw; }
     function YT(v){ return T + (tHi - v) / (tHi - tLo) * ph; }
@@ -2129,14 +2134,14 @@
       a.push('<line x1="'+L+'" y1="'+y.toFixed(2)+'" x2="'+(W-R)+'" y2="'+y.toFixed(2)+'" class="grid"/>');
       a.push('<text x="'+(L-5)+'" y="'+(y+3).toFixed(2)+'" text-anchor="end">'+tv+'</text>');
     }
-    for (var xv = 0; xv <= 2; xv++) {
-      var tt = xMax * xv / 2;
+    for (var xv = 0; xv <= 3; xv++) {
+      var tt = xMax * xv / 3;
       var xx = X(tt);
-      a.push('<text x="'+xx.toFixed(2)+'" y="'+(H-8)+'" text-anchor="middle">'+(Math.round(tt*10)/10)+'s</text>');
+      a.push('<text x="'+xx.toFixed(2)+'" y="'+(H-9)+'" text-anchor="middle">'+(Math.round(tt*10)/10)+'s</text>');
     }
     a.push('<text x="'+(L-5)+'" y="'+(T+9)+'" text-anchor="end">℃</text>');
-    for (var fi = 0; fi <= 2; fi++) {
-      var fv = fTop * fi / 2;
+    for (var fi = 0; fi <= 3; fi++) {
+      var fv = fTop * fi / 3;
       var fy = YF(fv);
       a.push('<text x="'+(W-R+5)+'" y="'+(fy+3).toFixed(2)+'" text-anchor="start">'+fv.toFixed(2)+'</text>');
     }
@@ -2214,7 +2219,7 @@
     if (pd) {
       var legacy = (algo !== 'pid');
       pd.classList.toggle('disabled', legacy);
-      if (legacy) pd.open = false;
+      if (legacy) { pd.open = false; var _pt = $('pidToggle'); if (_pt) _pt.textContent = '高级设置'; }
     }
     var wd = $('wallDetails');
     if (wd) {
@@ -2434,8 +2439,14 @@
     if (dev.model && dev.model !== 'unknown') bits.push(dev.model);
     if (dev.soc && dev.soc !== 'unknown') bits.push(dev.soc);
     var subtitle = bits.length ? bits.join(' · ') : '欧加真 · userspace 温控';
-    if (d.version && d.version !== 'unknown') subtitle += ' · v' + d.version;
     $('subtitle').textContent = subtitle;
+    var _vt = $('versionTag');
+    if (_vt) {
+      if (d.version && d.version !== 'unknown') {
+        var vs = String(d.version);
+        _vt.textContent = (vs.charAt(0) === 'v' ? vs : 'v' + vs);
+      } else { _vt.textContent = ''; }
+    }
 
     if ($('zonesDetails').open) {
       renderZones(d);
@@ -2490,21 +2501,6 @@
       eb.textContent = '读取状态失败：请确认模块已启用并有 root 权限；可展开“诊断数据”查看日志。';
     }
   }
-
-  var compDetails = $('compDetails');
-  var compLoading = false;
-  compDetails.addEventListener('toggle', function(){
-    if (!compDetails.open || compLoading) return;
-    compLoading = true;
-    $('compText').textContent = '加载中…';
-    ctl('components', 20000).then(function(text){
-      compLoading = false;
-      $('compText').textContent = text || '(空)';
-    }, function(err){
-      compLoading = false;
-      $('compText').textContent = '读取失败：' + (err && err.message ? err.message : '命令错误');
-    });
-  });
 
   var diag = $('diagDetails');
   var diagBusy = false;

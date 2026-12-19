@@ -83,3 +83,18 @@ CPU 频率通过标准 `cpufreq` 接口控制，CPU 结温从 `/sys/class/therma
   高占用的外部进程。
 - 使用更准确的 CPU trip 读取（优先 passive，跳过 critical/reset）与 CPU cooling
   识别（含 Xiaomi `thermal-cpufreq-*`、MediaTek `mtk-cpufreq-*`）。
+
+## 0.5.1-pre2
+
+- 合并 WebUI 诊断区：仅保留“诊断数据（复制给开发者）”，一次生成包含
+  设备、预检、状态、温控组件、CPU trips、cooling、cpufreq、日志与负载摘要。
+- PID 高级参数移入“性能与算法”卡片内的“高级设置”折叠项；线性算法时自动禁用。
+- 亮暗主题切换加入颜色过渡动画；顶栏标题可换行，版本号独立显示且去掉前缀分隔点。
+- 开关开启色改为主题主色，不再统一使用错误红色；危险操作仍保留红色。
+- 烤机自检独立模式：不调用 PID、不使用 PID 参数，按测试墙做简单保护；新增
+  `test_mode=independent` 与 `pid_active_during_test=0` 字段。
+- 高性能模式每 5 秒重提交一次各集群最高频率请求；系统 cooling 等更低上限仍由
+  内核取更严格值。
+- 烤机曲线图放大为 400x270，优化坐标轴、刻度、墙线、trip 线和图例。
+- 内核 trip 仅读取物理 CPU 温区的 passive trip，跳过 critical/reset/hot/shutdown，
+  并新增 `kernel_trip_kind/zone/index` 诊断字段。
