@@ -1,5 +1,6 @@
 <img width="224" height="493" alt="1246714" src="https://github.com/user-attachments/assets/cab9251d-57dc-4f33-90fa-de75e641d788" />
 <img width="224" height="493" alt="1246715" src="https://github.com/user-attachments/assets/23bc16d1-386c-4d61-bafd-aeb64864dcd8" />
+
 # Userspace Android Thermal Wall (Userspace_Android_Thermal_Wall)
 
 English | [简体中文](README.md)
