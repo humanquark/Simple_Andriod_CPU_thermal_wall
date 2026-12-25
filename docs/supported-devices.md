@@ -84,7 +84,7 @@ CPU 频率通过标准 `cpufreq` 接口控制，CPU 结温从 `/sys/class/therma
 - 使用更准确的 CPU trip 读取（优先 passive，跳过 critical/reset）与 CPU cooling
   识别（含 Xiaomi `thermal-cpufreq-*`、MediaTek `mtk-cpufreq-*`）。
 
-## 0.5.1-pre2
+## 0.5.1-alpha.3
 
 - 合并 WebUI 诊断区：仅保留“诊断数据（复制给开发者）”，一次生成包含
   设备、预检、状态、温控组件、CPU trips、cooling、cpufreq、日志与负载摘要。

@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# thermal_test.sh v0.5.1-pre2 — 内置固定 15 秒烤机自检
+# thermal_test.sh v0.5.1-alpha.3 — 内置固定 15 秒烤机自检
 #
 # 由 WebUI 的 test-start 在后台启动。
 # 固定满载观察 15 秒，期间持续采样温度/主频/有效上限：

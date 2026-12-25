@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 用户态 CPU 温控墙 daemon v0.5.1-pre2
+# 用户态安卓温控墙 daemon v0.5.1-alpha.3
 #
 # 设计要点：
 # - 不再写死 cpu0/cpu6。按内核实际 cpufreq policy 发现 1..4 个集群，
@@ -668,7 +668,7 @@ while [ "$_ci" -lt "$CL_COUNT" ]; do
     _ci=$(( _ci + 1 ))
 done
 
-log_now "daemon started (v0.5.1-pre2) pid=$$ sys=$SYS clusters=$CL_COUNT sensors=$(printf '%s' "$CPU_ZONES" | wc -w) kind=$CPU_ZONE_KIND interval_ms=$INTERVAL_MS margin=$MARGIN_C knee_margin=$KNEE_MARGIN_C strength=$STRENGTH time_ms=$TIME_MS"
+log_now "daemon started (v0.5.1-alpha.3) pid=$$ sys=$SYS clusters=$CL_COUNT sensors=$(printf '%s' "$CPU_ZONES" | wc -w) kind=$CPU_ZONE_KIND interval_ms=$INTERVAL_MS margin=$MARGIN_C knee_margin=$KNEE_MARGIN_C strength=$STRENGTH time_ms=$TIME_MS"
 rm -f "$DAEMON_EXIT_FILE" 2>/dev/null
 
 uptime_ms

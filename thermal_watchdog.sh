@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# userspace thermal wall watchdog v0.5.1-pre2
+# userspace thermal wall watchdog v0.5.1-alpha.3
 # 看护 thermal_daemon.sh：守护退出/被杀后自动重启。
 
 PATH=/system/bin:/system/xbin:/vendor/bin:/odm/bin:$PATH
@@ -73,7 +73,7 @@ preflight_fallback() {
     [ -n "$CPU_ZONES" ] || return 1
     _zones=$(printf '%s' "$CPU_ZONES" | wc -w)
     _kind=${CPU_ZONE_KIND:-none}
-    printf '{"version":"0.5.1-pre2","safe":1,"reason":"ok_fallback","reason_detail":"full_preflight_failed","profile":"fallback_%s","profile_known":1,"cluster_count":%s,"zone_count":%s,"zone_kind":"%s","active_unknown_limiter":0,"unknown_zone_count":0,"unknown_zone_names":"","unexpected_zones":"","unexpected_cooling":"","unexpected_limiters":"","warnings":"full_preflight_failed; minimal_fallback","external_thermal":0,"external_names":"","active_cpu_cooling":"","existing_limit_detail":"","existing_limit_detail2":"","clusters":[],"zones":[],"cooling":[]}\n'         "$OUT_FAMILY" "$CL_COUNT" "$_zones" "$_kind"
+    printf '{"version":"0.5.1-alpha.3","safe":1,"reason":"ok_fallback","reason_detail":"full_preflight_failed","profile":"fallback_%s","profile_known":1,"cluster_count":%s,"zone_count":%s,"zone_kind":"%s","active_unknown_limiter":0,"unknown_zone_count":0,"unknown_zone_names":"","unexpected_zones":"","unexpected_cooling":"","unexpected_limiters":"","warnings":"full_preflight_failed; minimal_fallback","external_thermal":0,"external_names":"","active_cpu_cooling":"","existing_limit_detail":"","existing_limit_detail2":"","clusters":[],"zones":[],"cooling":[]}\n'         "$OUT_FAMILY" "$CL_COUNT" "$_zones" "$_kind"
     return 0
 }
 
@@ -105,7 +105,7 @@ run_preflight() {
         if [ -n "$out" ]; then
             log_now "full preflight failed; minimal fallback accepted (rc=$_rc)"
         else
-            out='{"version":"0.5.1-pre2","safe":0,"reason":"preflight_failed"}'
+            out='{"version":"0.5.1-alpha.3","safe":0,"reason":"preflight_failed"}'
             log_now "preflight failed rc=$_rc; see preflight.stderr"
         fi
     fi
@@ -151,7 +151,7 @@ trap 'cleanup' EXIT
 trap 'exit 0' TERM INT HUP
 
 echo $$ > "$WDPID" 2>/dev/null
-log_now "watchdog started (v0.5.1-pre2) pid=$$"
+log_now "watchdog started (v0.5.1-alpha.3) pid=$$"
 
 # 预检只读 sysfs。未知温区/未知 cooling/已有外部限频时，先放一个墙关闭
 # 标记，让守护仍可启动做诊断，但不会在开机阶段写频率；用户可在 WebUI

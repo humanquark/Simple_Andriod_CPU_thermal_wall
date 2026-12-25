@@ -1,4 +1,6 @@
-# 用户态 CPU 温控墙（Simple_Andriod_CPU_thermal_wall）
+# 用户态安卓温控墙（Userspace_Android_Thermal_Wall）
+
+[English README](README_EN.md) | [简体中文](README.md)
 
 开发者：Deepseek V4.1Flash, humanquark
 许可证：GPL-3.0（见 `LICENSE`）
@@ -57,7 +59,7 @@
   `preflight.stderr` 会保留给诊断。
 - 0.5.1-pre1：诊断新增 `/proc/loadavg`、`top`、`dumpsys cpuinfo` 与
   `module process leftovers`，方便排查卸载后持续高占用到底来自哪个进程。
-- 0.5.1-pre2：诊断区合并为一个折叠面板，一次复制包含设备/预检/状态/温控组件/
+- 0.5.1-alpha.3：诊断区合并为一个折叠面板，一次复制包含设备/预检/状态/温控组件/
   CPU trip/cooling/cpufreq/日志/负载与残留进程；PID 高级参数移入“性能与算法 →
   高级设置”，亮暗主题增加过渡动画，顶栏标题可换行且版本号独立显示，开关开启
   改为主题强调色，烤机自检使用不调用 PID 的独立 wall 模式，图表放大并优化
@@ -197,7 +199,7 @@
 
 ## GitHub
 
-https://github.com/humanquark/Simple_Andriod_CPU_thermal_wall
+https://github.com/humanquark/Userspace_Android_Thermal_Wall
 
 ## 卸载
 

@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# userspace thermal wall uninstall v0.5.1-pre2
+# userspace thermal wall uninstall v0.5.1-alpha.3
 # 目标：清理本模块和旧版本留下的一切运行状态，恢复所有 cpufreq policy 的
 # scaling_max_freq 到 cpuinfo_max_freq，并把节点权限恢复为系统默认 0444。
 #

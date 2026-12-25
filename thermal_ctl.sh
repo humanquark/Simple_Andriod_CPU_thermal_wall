@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 用户态 CPU 温控墙 ctl v0.5.1-pre2 — WebUI 调用的查询/设置脚本
+# 用户态安卓温控墙 ctl v0.5.1-alpha.3 — WebUI 调用的查询/设置脚本
 # 用法:
 #   status | set <wall> | set-algo <pid|legacy> | set-boost <on|off>
 #   set-interval <ms> | set-pid <target|knee|kp|ki|kd|floor|strength|time> <value>
@@ -1227,7 +1227,7 @@ test-status)
 
 components)
     scan_external_thermal
-    echo "=== 用户态 CPU 温控墙 v$VER ==="
+    echo "=== 用户态安卓温控墙 v$VER ==="
     echo "wall=$WALL_C release=$RELEASE_C margin=$MARGIN_C target=$TARGET_C strength=$STRENGTH time_ms=$TIME_MS kp=$KP ki=$KI kd=$KD floor=$FLOOR algo=$ALGO boost=$BOOST wall_off=$WALL_OFF interval_ms=$INTERVAL_MS test_boost=$TEST_BOOST test_wall=$TEST_WALL"
     echo "manual_enabled=$([ -e "$MANUAL_FILE" ] && echo 1 || echo 0) preflight_safe=$PREFLIGHT_SAFE preflight_reason=$PREFLIGHT_REASON startup_loop=$WATCHDOG_LOOP daemon_exit=$DAEMON_EXIT_REASON external_thermal=$PROC_EXTERNAL cpu_limit_detected=$CUR_OVER_REQUEST"
     echo "device=$DEV_SOC model=$DEV_MODEL vendor=$DEV_VENDOR brand=$DEV_BRAND clusters=$CL_COUNT zone_kind=$CPU_ZONE_KIND"
