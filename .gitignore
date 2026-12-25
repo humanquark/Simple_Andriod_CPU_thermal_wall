@@ -13,9 +13,17 @@ device.info
 zones.list
 zones.kind
 .v045
+wake
 test.json
 test.status
 test.pid
+test_boost
+test_wall
+wall_manual
+preflight.json
+startup_loop
+daemon_recent.log
+daemon_exit
 test_load.pid
 test.log
 *.tmp
