@@ -2,11 +2,13 @@
 
 English | [简体中文](README.md)
 
-Developer: Deepseek V4.1Flash, humanquark<br>
-License: GPL-3.0 (see `LICENSE`)<br>
-Module ID: `thermal_wall_95`
+Use CPU temperature to decide how fast your phone runs: it lowers frequency a little when the CPU gets hot to reduce heat and frame drops, then restores performance when it cools — no kernel flashing needed.
 
-Controls CPU temperature from userspace by reading CPU junction temperatures and writing each cluster's `scaling_max_freq`. It does not change kernel thermal trips, cooling devices, governors, `scaling_min_freq`, or vendor files. The only exception is an explicit `powersave` lock repair when every cluster is locked and the option is enabled.
+Made for users who want a gentle temperature limit without touching system files or low-level settings. Toggle and adjust everything from the KernelSU / SukiSU WebUI. The system's original thermal protection and 105°C safety wall stay untouched, and you can turn the module's wall off at any time.
+
+Module ID: `thermal_wall_95`<br>
+Developer: Deepseek V4.1Flash, humanquark<br>
+License: GPL-3.0 (see `LICENSE`)
 
 ## Features
 
@@ -18,13 +20,6 @@ Controls CPU temperature from userspace by reading CPU junction temperatures and
 - Boot preflight recognizes known Redmi zones and cooling; unknown zones or limiters enter safe mode.
 - Handles `disable` / `remove` immediately, cleans old residues, and detects and repairs a `powersave` governor lock (`no_auto_gov` disables automatic repair).
 - Virtual zones such as `cpu_therm` are vendor fallbacks and never override physical CPU zones.
-
-### 0.5.1-alpha.3 changes
-
-- Diagnostics are one copyable collapsible report. PID advanced settings are on the Performance & Algorithm card.
-- Theme changes animate; the header has its own version tag; enabled controls use the theme accent.
-- Burn-in uses an independent wall mode; the chart is larger; high-performance mode reasserts the hardware maximum every five seconds.
-- Kernel trip diagnostics read only passive trips and skip critical/reset.
 
 ## Control
 

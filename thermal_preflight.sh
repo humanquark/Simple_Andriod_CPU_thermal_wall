@@ -1,9 +1,9 @@
 #!/system/bin/sh
-# thermal_preflight.sh v0.5.1-alpha.3 — 保守硬件预检（只读）
+# thermal_preflight.sh v0.5.1-alpha — 保守硬件预检（只读）
 #
 # 只读 sysfs / proc / getprop，不写任何 scaling、policy、cooling、thermal 节点。
 #
-# 0.5.0-pre.7 重新实现要点：
+# 预检实现要点：
 # - 先识别设备族（小米/红米/POCO 与 Redmi Note 12 Turbo SM7475 档案）；
 # - 已知温区名（cpu-0-0、cpu-1-0、cpu-0-0-usr、cpuN、cpu_therm 等）不再当未知；
 # - 已知 CPU cooling（thermal-cpufreq-*、cpu0/cpu4/cpu7、cpu-hotplug* 等）视为
@@ -279,7 +279,7 @@ fi
 TS=$(date +%s 2>/dev/null)
 case "$TS" in ''|*[!0-9]*) TS=0 ;; esac
 
-printf '{"version":"0.5.1-alpha.3","ts":%s,"safe":%s,"reason":"%s","reason_detail":"%s","profile":"%s","profile_known":%s,"device":{"brand":"%s","model":"%s","soc":"%s"},"cluster_count":%s,"zone_count":%s,"zone_kind":"%s","active_unknown_limiter":%s,"unknown_zone_count":%s,"unknown_zone_names":"%s","unexpected_zones":"%s","unexpected_cooling":"%s","unexpected_limiters":"%s","warnings":"%s","external_thermal":%s,"external_names":"%s","active_cpu_cooling":"%s","existing_limit_detail":"%s","existing_limit_detail2":"%s","clusters":[%s],"zones":[%s],"cooling":[%s]}\n' \
+printf '{"version":"0.5.1-alpha","ts":%s,"safe":%s,"reason":"%s","reason_detail":"%s","profile":"%s","profile_known":%s,"device":{"brand":"%s","model":"%s","soc":"%s"},"cluster_count":%s,"zone_count":%s,"zone_kind":"%s","active_unknown_limiter":%s,"unknown_zone_count":%s,"unknown_zone_names":"%s","unexpected_zones":"%s","unexpected_cooling":"%s","unexpected_limiters":"%s","warnings":"%s","external_thermal":%s,"external_names":"%s","active_cpu_cooling":"%s","existing_limit_detail":"%s","existing_limit_detail2":"%s","clusters":[%s],"zones":[%s],"cooling":[%s]}\n' \
     "$TS" "$SAFE" "$REASON" "$REASON_DETAIL" "${TW_PROFILE_NAME:-generic}" "${TW_PROFILE_KNOWN:-0}" \
     "${TW_BRAND:-unknown}" "${TW_MODEL:-unknown}" "${TW_SOC:-unknown}" \
     "$CL" "$(printf '%s' "$CPU_ZONES" | wc -w)" "$ZONE_KIND" "${ACTIVE_UNKNOWN_LIMITER:-0}" \

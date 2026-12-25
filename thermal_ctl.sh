@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 用户态安卓温控墙 ctl v0.5.1-alpha.3 — WebUI 调用的查询/设置脚本
+# 用户态安卓温控墙 ctl v0.5.1-alpha — WebUI 调用的查询/设置脚本
 # 用法:
 #   status | set <wall> | set-algo <pid|legacy> | set-boost <on|off>
 #   set-interval <ms> | set-pid <target|knee|kp|ki|kd|floor|strength|time> <value>

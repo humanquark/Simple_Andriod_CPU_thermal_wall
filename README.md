@@ -2,14 +2,11 @@
 
 [English README](README_EN.md) | [简体中文](README.md)
 
-开发者：Deepseek V4.1Flash, humanquark
-许可证：GPL-3.0（见 `LICENSE`）
+用 CPU 温度来决定手机跑多快：温度上来时自动降一点频，减轻发热和掉帧；温度回落再恢复性能，不需要刷内核。
 
-通过用户态读取 CPU 结温、写入各集群 `scaling_max_freq` 来控制温度。模块 id 为
-`thermal_wall_95`。正常控温不修改内核 trip、冷却设备、governor、
-`scaling_min_freq` 或 vendor 文件；只有在全部集群被外部锁为 `powersave` 且
-开启自动修复开关时，才会修复 governor，并在 `scaling_min_freq == scaling_max_freq`
-（被锁在固定频率）时把它们恢复到 cpuinfo 范围。
+适合想给手机加一道温和温度限制、又不想改系统文件和底层的用户。安装后在 KernelSU / SukiSU 的 WebUI 里就能开关和调整；默认不会碰系统原始温控和 105℃ 安全墙，不放心可以随时关闭。
+
+模块 ID：`thermal_wall_95` · 开发者：Deepseek V4.1Flash, humanquark · 许可证：GPL-3.0（见 `LICENSE`）
 
 ## 功能
 
@@ -21,13 +18,6 @@
 - 开机预检覆盖已知红米温区和 cooling；未知温区或限频组件进入安全模式。
 - 支持 `disable` / `remove` 即时停止、旧版本残留清理、`powersave` governor 检测和自动修复（`no_auto_gov` 可关闭）。
 - `cpu_therm` 等虚拟温区仅作为 vendor 回退，不覆盖物理 CPU 温区。
-
-### 0.5.1-alpha.3 变更
-
-- 诊断区合并为可复制折叠面板；PID 高级参数移入“性能与算法 → 高级设置”。
-- 主题切换增加过渡，顶栏版本号独立显示，开启状态使用主题强调色。
-- 烤机改为独立 wall 模式；曲线图放大；高性能模式每 5 秒提交一次最高请求。
-- 内核 trip 仅读取 passive 类型，跳过 critical/reset。
 
 ## 控制
 

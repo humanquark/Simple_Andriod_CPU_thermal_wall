@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# userspace thermal wall service v0.5.1-alpha.3 — 开机启动看门狗
+# userspace thermal wall service v0.5.1-alpha — 开机启动看门狗
 
 PATH=/system/bin:/system/xbin:/vendor/bin:/odm/bin:$PATH
 export PATH
@@ -142,7 +142,7 @@ if [ ! -f "$DIR/.v045" ]; then
     : > "$DIR/.v045" 2>/dev/null
 fi
 
-# 0.5.0-pre.7：三数值间距改为 墙-5 / 目标-5 满频。旧配置缺 KNEE_MARGIN_C 时
+# 旧版 0.5.0 配置：三数值间距改为 墙-5 / 目标-5 满频。旧配置缺 KNEE_MARGIN_C 时
 # 补上；旧默认 MARGIN_C=1 迁移为 5，其它用户自定义值保留。
 if [ ! -f "$DIR/.v0507" ]; then
     if [ -f "$DIR/config" ]; then
@@ -159,14 +159,14 @@ if [ ! -f "$DIR/.v0507" ]; then
                 printf 'KNEE_MARGIN_C=5\n' >> "$DIR/config.tmp" 2>/dev/null
             fi
             mv -f "$DIR/config.tmp" "$DIR/config" 2>/dev/null
-            log_now "config migrated for 0.5.0-pre.7 temperature spacing"
+            log_now "config migrated: temperature spacing"
         fi
     fi
     : > "$DIR/.v0507" 2>/dev/null
 fi
 
-# 0.5.0-pre.8：调低默认 PID 强度、增大温度间隔并启用输出平滑。
-# 只迁移“仍等于 0.5.0-pre.7 默认值”的项，用户自定义过的值保持不动。
+# 旧版 0.5.0 配置：调低默认 PID 强度、增大温度间隔并启用输出平滑。
+# 只迁移“仍等于旧默认值”的项，用户自定义过的值保持不动。
 if [ ! -f "$DIR/.v0508" ]; then
     if [ -f "$DIR/config" ]; then
         while IFS='=' read -r _k _v; do
@@ -185,7 +185,7 @@ if [ ! -f "$DIR/.v0508" ]; then
         done < "$DIR/config" > "$DIR/config.tmp" 2>/dev/null
         if [ -s "$DIR/config.tmp" ]; then
             mv -f "$DIR/config.tmp" "$DIR/config" 2>/dev/null
-            log_now "config migrated for 0.5.0-pre.8 smoother PID defaults"
+            log_now "config migrated: smoother PID defaults"
         else
             rm -f "$DIR/config.tmp" 2>/dev/null
         fi
