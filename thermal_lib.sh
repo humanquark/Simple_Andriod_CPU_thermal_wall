@@ -446,7 +446,7 @@ tw_validate_clusters() {
     CL_COUNT=$_n
 }
 
-# 读取 ceilings 文件：支持 v0.4.2 的 SILVER_CEIL/PRIME_CEIL 和新的 CLUSTERn_CEIL。
+# 读取 ceilings 文件：支持 0.4.2 的 SILVER_CEIL/PRIME_CEIL 和新的 CLUSTERn_CEIL。
 # 输出 CL_CEIL_i（配置值，未升级覆盖；缺失/非法/越界时取集群最大值）。
 tw_load_ceilings() {
     local _file=$1 _k _v _c0 _c1 _c2 _c3 _i _max _cfg _x
@@ -476,7 +476,7 @@ tw_load_ceilings() {
     done
 }
 
-# 首次生成 ceilings（尽量保留旧文件格式的前两个键，便于回退 v0.4.2）
+# 首次生成 ceilings（尽量保留旧文件格式的前两个键，便于回退 0.4.2）
 tw_write_default_ceilings() {
     local _file=$1 _i _k; local _vals=""
     _i=0

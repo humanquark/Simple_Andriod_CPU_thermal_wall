@@ -82,7 +82,7 @@ fi
 kill_pidfile "$WDPID" "thermal_watchdog.sh"
 kill_pidfile "$PIDFILE" "thermal_daemon.sh"
 
-# 2) 按完整路径兜底清理旧版本遗留进程（v0.4.0 的 web_server 等）
+# 2) 按完整路径兜底清理旧版本遗留进程（0.4.0 的 web_server 等）
 pkill -f "$DIR/thermal_watchdog.sh" 2>/dev/null
 pkill -f "$DIR/thermal_daemon.sh" 2>/dev/null
 pkill -f "thermal_watchdog.sh" 2>/dev/null
@@ -116,15 +116,15 @@ if [ "$_stale_test" = 1 ]; then
     log_now "stale test markers repaired; module max requests released"
 fi
 
-# v0.4.2 的 unlock 是“暂停温控墙”；v0.4.5 改为“高性能模式，墙继续生效”。
-# 升级后保留开关状态，但含义按 v0.4.5 执行。
+# 0.4.2 的 unlock 是“暂停温控墙”；0.4.5 改为“高性能模式，墙继续生效”。
+# 升级后保留开关状态，但含义按 0.4.5 执行。
 if [ -e "$DIR/unlock" ]; then
     : > "$DIR/boost" 2>/dev/null
     rm -f "$DIR/unlock" 2>/dev/null
 fi
 
-# v0.4.5 把默认目标余量从 2℃收紧到 1℃（目标=墙-1），以解决“频率落过低”。
-# 只对尚未标记为 v0.4.5 的旧配置且 MARGIN_C 恰为旧默认 2 时迁移一次；
+# 0.4.5 把默认目标余量从 2℃收紧到 1℃（目标=墙-1），以解决“频率落过低”。
+# 只对尚未标记为 0.4.5 的旧配置且 MARGIN_C 恰为旧默认 2 时迁移一次；
 # 用户后续手动改过则不再自动改。只替换 MARGIN_C 这一行，保留其余配置。
 if [ ! -f "$DIR/.v045" ]; then
     if [ -f "$DIR/config" ]; then
@@ -136,13 +136,13 @@ if [ ! -f "$DIR/.v045" ]; then
                 printf '%s=%s\n' "$_k" "$_v"
             done < "$DIR/config" > "$DIR/config.tmp" 2>/dev/null && \
                 mv -f "$DIR/config.tmp" "$DIR/config" 2>/dev/null && \
-                log_now "config migrated: MARGIN_C 2 -> 1 (v0.4.5 default)"
+                log_now "config migrated: MARGIN_C 2 -> 1 (0.4.5 default)"
         fi
     fi
     : > "$DIR/.v045" 2>/dev/null
 fi
 
-# v0.5.0-pre7：三数值间距改为 墙-5 / 目标-5 满频。旧配置缺 KNEE_MARGIN_C 时
+# 0.5.0-pre.7：三数值间距改为 墙-5 / 目标-5 满频。旧配置缺 KNEE_MARGIN_C 时
 # 补上；旧默认 MARGIN_C=1 迁移为 5，其它用户自定义值保留。
 if [ ! -f "$DIR/.v0507" ]; then
     if [ -f "$DIR/config" ]; then
@@ -159,14 +159,14 @@ if [ ! -f "$DIR/.v0507" ]; then
                 printf 'KNEE_MARGIN_C=5\n' >> "$DIR/config.tmp" 2>/dev/null
             fi
             mv -f "$DIR/config.tmp" "$DIR/config" 2>/dev/null
-            log_now "config migrated for pre7 temperature spacing"
+            log_now "config migrated for 0.5.0-pre.7 temperature spacing"
         fi
     fi
     : > "$DIR/.v0507" 2>/dev/null
 fi
 
-# v0.5.0-pre8：调低默认 PID 强度、增大温度间隔并启用输出平滑。
-# 只迁移“仍等于 pre7 默认值”的项，用户自定义过的值保持不动。
+# 0.5.0-pre.8：调低默认 PID 强度、增大温度间隔并启用输出平滑。
+# 只迁移“仍等于 0.5.0-pre.7 默认值”的项，用户自定义过的值保持不动。
 if [ ! -f "$DIR/.v0508" ]; then
     if [ -f "$DIR/config" ]; then
         while IFS='=' read -r _k _v; do
@@ -185,7 +185,7 @@ if [ ! -f "$DIR/.v0508" ]; then
         done < "$DIR/config" > "$DIR/config.tmp" 2>/dev/null
         if [ -s "$DIR/config.tmp" ]; then
             mv -f "$DIR/config.tmp" "$DIR/config" 2>/dev/null
-            log_now "config migrated for pre8 smoother PID defaults"
+            log_now "config migrated for 0.5.0-pre.8 smoother PID defaults"
         else
             rm -f "$DIR/config.tmp" 2>/dev/null
         fi

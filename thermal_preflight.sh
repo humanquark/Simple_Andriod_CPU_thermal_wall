@@ -3,7 +3,7 @@
 #
 # 只读 sysfs / proc / getprop，不写任何 scaling、policy、cooling、thermal 节点。
 #
-# pre7 重新实现要点：
+# 0.5.0-pre.7 重新实现要点：
 # - 先识别设备族（小米/红米/POCO 与 Redmi Note 12 Turbo SM7475 档案）；
 # - 已知温区名（cpu-0-0、cpu-1-0、cpu-0-0-usr、cpuN、cpu_therm 等）不再当未知；
 # - 已知 CPU cooling（thermal-cpufreq-*、cpu0/cpu4/cpu7、cpu-hotplug* 等）视为
